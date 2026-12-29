@@ -22,6 +22,9 @@ def full_test(columns, lines):
     results = t.text() if t.on_second else t.scrollback()
     for title in ("Path to 1.1.1.1", "World, ms", "Tamper check", "Call test, ms", "Speed, Mbps", "Average"):
         check(f"{size}: full test has {title}", title in results, results)
+    # The normal screen also keeps the tamper check from before. The second screen has only the full test.
+    equal(f"{size}: full test is there one time", (results.count("World, ms"), results.count("Tamper check")),
+          (1, 1 if t.on_second else 2))
     equal(f"{size}: nothing is wider than the window", t.wrapped, 0)
     return t
 
@@ -73,5 +76,5 @@ equal("resize during a test: X closes", t.closed(), 0)
 
 t = full_test(213, 35)
 check("low window: results use the normal screen, which can scroll", not t.on_second)
-equal("low window: results are there one time", close(t, "213x35").count("Tamper check"), 1)
+equal("low window: results are there one time after X", close(t, "213x35").count("World, ms"), 1)
 finish()
