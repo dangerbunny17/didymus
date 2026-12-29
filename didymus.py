@@ -60,24 +60,19 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
 
-VERSION = "4.2"
+VERSION = "4.3"
 
 # ---------------------------------------------------------------- settings
-# Fixed download servers. These are used if the private file contains
-# "servers": "fixed", or if no close server can be found. All others get the
-# closest servers from the SERVERS list. None is Ookla or Netflix.
+# Used if the private file has "servers": "fixed", or if no close server is found.
 DOWNLOADS = [
     ("RackNerd, Ashburn VA", "https://lg-ash.racknerd.com/test_files/1GB.test"),
     ("Hetzner, Ashburn VA", "https://ash-speed.hetzner.com/1GB.bin"),
     ("Cloudflare, nearest", "https://speed.cloudflare.com/__down?bytes=50000000"),
 ]
-# If a fixed server gives no result, the next backup takes its place.
 BACKUPS = [
     ("SpeedyPage, Ashburn VA", "https://ash.lg.speedypage.com/1000MB.test"),
 ]
-# Servers around the world: company, region, then city = code or file address.
-# At the first speed test, the program measures the delay to those in your part
-# of the world and keeps the closest. It saves the choice until you move.
+# Company, region, then city = code or file address. The closest are used.
 SERVER_GROUPS = [
     ("DataPacket", "http://{}.download.datapacket.com/1000mb.bin", {
         "NA": {"Ashburn": "ash", "Atlanta": "atl", "Boston": "bos", "Chicago": "chi", "Dallas": "dal",
@@ -135,21 +130,19 @@ COUNTRIES = {
     "AS": "IN PK BD NP BT LK MV AF KZ KG TJ TM UZ MN CN HK MO TW JP KR KP MM TH LA KH VN MY SG BN ID PH TL IO",
     "OC": "AU NZ PG FJ SB VU NC PF WS AS TO TV KI NR FM MH PW GU MP CK NU TK WF NF CX CC",
 }
-# This company measured 24 Mbps on a 300 Mbps connection, so it must be much
-# closer than the others (in ms) before the program uses it.
+# Measured 24 Mbps on a 300 Mbps connection. Used only if this many ms closer.
 SLOW_COMPANY, SLOW_MS = "DataPacket", 25
-# Ordinary public downloads, not speed test files. Each run tests one at random,
-# so an ISP cannot easily treat it as a speed test. Not part of the average.
+# Ordinary downloads that an ISP cannot easily treat as a speed test. One at random.
 ORDINARY = [
     ("Rocky Linux", "https://dl.rockylinux.org/pub/rocky/9/isos/x86_64/Rocky-9-latest-x86_64-minimal.iso"),
     ("Linux Kernel", "https://mirrors.edge.kernel.org/archlinux/iso/latest/archlinux-x86_64.iso"),
     ("Maryland", "https://mirror.umd.edu/archlinux/iso/latest/archlinux-x86_64.iso"),
     ("Clouvider", "https://ash.mirrors.clouvider.net/almalinux/9/isos/x86_64/AlmaLinux-9-latest-x86_64-minimal.iso"),
 ]
-# The ones that work well from everywhere.
+# These work well from everywhere.
 ORDINARY_WORLD = [ORDINARY[0], ORDINARY[1],
                   ("Arch Linux", "https://geo.mirror.pkgbuild.com/iso/latest/archlinux-x86_64.iso")]
-# Ping servers. With a port, the test times a connection (some servers block ping).
+# With a port: time a connection, because the server blocks ping.
 WORLD = [
     ("New York", "194.33.45.192", None),
     ("Chicago", "193.239.236.131", None),
@@ -207,7 +200,7 @@ def paint(text, code):
 
 
 def visible(text):
-    """The number of columns that a text uses, without the color codes."""
+    """Width of a text without color codes."""
     return len(re.sub(r"\033\[[0-9;]*m", "", text))
 
 
@@ -216,14 +209,14 @@ def pad(text, width):
 
 
 def bar(value, top, width):
-    """A horizontal bar. Its length is exact to 1/8 of a character."""
+    """A horizontal bar, exact to 1/8 of a character."""
     if not sys.stdout.isatty():
         return ""
     eighths = max(1, round(min(1.0, value / top) * width * 8)) if top else 0
     return "\u2588" * (eighths // 8) + (" \u258f\u258e\u258d\u258c\u258b\u258a\u2589"[eighths % 8] if eighths % 8 else "")
 
 
-# Large digits, 3 by 5 dots. Each character on the screen holds 2 dots.
+# Large digits, 3 by 5 dots, 2 dots per character.
 DOTS = {"0": (7, 5, 5, 5, 7), "1": (2, 6, 2, 2, 7), "2": (7, 1, 7, 4, 7), "3": (7, 1, 7, 1, 7),
         "4": (5, 5, 7, 1, 1), "5": (7, 4, 7, 1, 7), "6": (7, 4, 7, 5, 7), "7": (7, 1, 1, 1, 1),
         "8": (7, 5, 7, 5, 7), "9": (7, 5, 7, 1, 7), "-": (0, 0, 7, 0, 0), ".": (0, 0, 0, 0, 1)}
@@ -249,8 +242,7 @@ def tint(text):
     return scale + mark + paint(columns, DOWN) if mark else text
 
 
-# The symbol of Saint Thomas: a carpenter's square in front of a spear. Each letter is one
-# dot with a color. Two lines of dots are one line on the screen.
+# Saint Thomas's square and spear. One letter = one dot, 2 dots per character.
 LOGO = """
 .........HH.........
 .........LL.........
@@ -305,8 +297,7 @@ CARD = 86                      # width of the title card with the logo
 
 
 def framed_banner(columns=CARD, height=9):
-    """The title card as a list of lines. If it is wider than CARD, the content is in the
-    middle. If it is narrower, it has no logo."""
+    """The title card. Narrower than CARD: no logo."""
     version, width = f"v{VERSION}", columns - 2
     body = [paint(text, BOLD) for text in TITLE] + ["", " " + VERSE]
     if columns < CARD:
@@ -341,8 +332,7 @@ _second_screen = False
 
 
 def second_screen(on):
-    """Terminals have a second screen that keeps no scroll history. The menu and the
-    dashboard use it, so nothing of them stays in the window after they close."""
+    """The terminal's second screen has no scroll history, so nothing stays after it closes."""
     global _second_screen
     if on != _second_screen and sys.stdout.isatty():
         _second_screen = on
@@ -354,14 +344,14 @@ atexit.register(second_screen, False)
 
 
 def clear_screen():
-    """Start on an empty screen. Old results move up into the scroll history."""
+    """Old results move up into the scroll history."""
     if sys.stdout.isatty():
         lines = 0 if _second_screen else shutil.get_terminal_size((80, 20)).lines
         sys.stdout.write("\n" * lines + "\033[H\033[J")
 
 
 def clip(text, width):
-    """Cut a text to a number of columns. Color codes do not count."""
+    """Cut a text to a width, without counting color codes."""
     if visible(text) <= width:
         return text
     out = ""
@@ -380,8 +370,7 @@ SCROLL_KEYS = {"H": "up", "P": "down", "I": "page up", "Q": "page down", "G": "h
 
 
 def scroll_keys():
-    """Return the scroll keys pressed during a test. Waits 0.05 s at most. Terminals
-    send the mouse wheel as arrow keys while the second screen is on."""
+    """Scroll keys pressed during a test. Terminals send the mouse wheel as arrow keys."""
     if SYSTEM == "Windows":
         import msvcrt
         time.sleep(0.03)
@@ -403,13 +392,12 @@ def scroll_keys():
 
 
 class Dashboard:
-    """Show all results in boxes on a grid. If the window is too small, the view scrolls."""
-    # Panels are found by the first word of their title. Panels together in one
-    # group are above each other. The averages are in the box beside the logo.
+    """Results in boxes. Scrolls if the window is too small."""
+    # First words of the titles. Panels in one group are stacked.
     ROWS = ((("Speed",), ("Ping", "Call"), ("Network",)),
             (("Path",), ("World",), ("Tamper",)))
-    BOX, WIDTH = 54, 164           # one box, and three boxes with spaces between
-    SMALLEST = (65, 15)            # in a smaller window, the results are a plain list
+    BOX, WIDTH = 54, 164           # one box, three boxes
+    SMALLEST = (65, 15)            # smaller: a plain list
 
     def __init__(self):
         self.on, self.shown, self.run, self.plan, self.margin = False, False, {}, (), 0
@@ -452,7 +440,7 @@ class Dashboard:
                 tty.setcbreak(terminal, termios.TCSADRAIN)
 
     def watch(self, size):
-        """Scroll, and draw again when the size of the window changes, also while a test waits."""
+        """Scroll and resize while a test runs."""
         changed = None             # time of the last change
         while not self.done.is_set():
             pressed = []
@@ -529,7 +517,7 @@ class Dashboard:
 
     @staticmethod
     def box(title, lines, width, height=0):
-        """Return a box as a list of lines. Each line is `width` columns wide."""
+        """A box as a list of lines."""
         inside, body = width - 4, []
         side = paint("\u2502", GRAY)
         for text in lines:
@@ -550,7 +538,7 @@ class Dashboard:
         return self.box(title, lines, width, height)
 
     def small_graph(self, key, width):
-        """Two lines that show all speed samples, from the first test to the last."""
+        """All speed samples in two lines."""
         values = self.speeds.get(key) or []
         step = max(len(values), self.expected.get(key, 1), width) / width
         groups = [values[int(i * step):int((i + 1) * step)] for i in range(width)]
@@ -581,12 +569,12 @@ class Dashboard:
 
     @staticmethod
     def columns():
-        """How many boxes fit beside each other in the window."""
+        """Boxes side by side."""
         columns = shutil.get_terminal_size((80, 20)).columns
         return 3 if columns >= 166 else 2 if columns >= 111 else 1
 
     def compose(self):
-        """Return (lines, width) for the current size of the window."""
+        """Return (lines, width) for this window."""
         count = self.columns()
         if count < 3:
             return self.compose_narrow(count)
@@ -625,7 +613,7 @@ class Dashboard:
         return [" " * self.margin + clip(text, columns - self.margin - 1) for text in lines]
 
     def find_current(self, lines, room):
-        """Move the view if the box of the current test is not completely in it."""
+        """Keep the current test in view."""
         name = list(self.panels)[-1] if self.panels else None
         if name not in self.plan:                      # the averages have their own box
             return
@@ -636,7 +624,7 @@ class Dashboard:
             self.top = max(0, end - room)
 
     def draw(self):
-        """Draw during a test. If the results are too high, show a part and how to scroll."""
+        """Draw during a test."""
         with self.lock:
             lines, (room, last) = self.lines(), self.view()
             if self.follow:
@@ -646,14 +634,13 @@ class Dashboard:
             if last:
                 width = shutil.get_terminal_size((80, 20)).columns - self.margin - 1
                 text = (f"Lines {self.top + 1}-{self.top + room} of {len(lines)}   "
-                        "Up, Down, PgUp, PgDn: scroll   End: current test")
+                        "Arrows, PgUp, PgDn: scroll   End: current test")
                 shown.append(" " * self.margin + paint(text[:width], GRAY))
             sys.stdout.write("\033[H" + "".join(text + "\033[K\n" for text in shown) + "\033[J")
             sys.stdout.flush()
 
     def show(self):
-        """Show the results. If they are too high for the window, use the normal screen,
-        because it can scroll."""
+        """Show the results, on the normal screen if they need to scroll."""
         lines = self.lines()
         second_screen(len(lines) + 3 <= shutil.get_terminal_size((80, 20)).lines)
         clear_screen()
@@ -689,8 +676,7 @@ def heading(text):
 
 
 def live(text, boxed=None):
-    """Show progress on one line. Does nothing if the output goes to a file.
-    Boxed: a different text for the box of the current test."""
+    """Show progress on one line. Boxed: the text to use in a box."""
     if BOARD.on:
         BOARD.progress(boxed or (paint(text.strip(), GRAY) if text else ""))
     elif sys.stdout.isatty():
@@ -700,7 +686,7 @@ def live(text, boxed=None):
 
 
 def transfer_progress(label, start, upload, speed, done):
-    """Start: the first columns of the result. The speed is in the column of the average."""
+    """Start: the first columns of the result."""
     color = UP if upload else DOWN
     live(f"  {label:<31} [{'#' * int(done * 20):<20}] {speed:7.0f} Mbps",
          f"{start} {paint(f'{speed:6.1f}', color)}  {paint(bar(done, 1, 12), color)}")
@@ -730,8 +716,7 @@ def row(name, detail, width=26):
 
 
 # ---------------------------------------------------------------- verdicts
-# Each verdict uses fixed limits and only this run. Past results are not used,
-# because a laptop moves to different networks.
+# Fixed limits, this run only: a laptop changes networks.
 def verdict(level, text):
     for number, part in enumerate(textwrap.wrap(text, 48)):
         line((paint("\u25cf", VERDICTS[level]) if number == 0 else " ") + " " + part)
@@ -741,35 +726,35 @@ def ping_verdict(router, internet):
     """Router: one result or None. Internet: {name: result}."""
     losing = [name for name, result in internet.items() if result["loss"] > 0]
     if all(result["loss"] >= 100 for result in internet.values()):
-        verdict("bad", "No ping reply from the internet. If the other tests work, this network blocks ping.")
+        verdict("bad", "No ping reply. If the other tests work, ping is blocked.")
     elif not losing:
         verdict("good", "No loss.")
     elif len(losing) == 1:
-        verdict("good", f"Only {losing[0]} lost packets, so it is probably that server.")
+        verdict("good", f"Only {losing[0]} lost packets. Probably that server.")
     elif router and 0 < router["loss"] < 100:
-        verdict("bad", "Loss starts between this computer and the router.")
+        verdict("bad", "Loss starts before the router.")
     else:
         verdict("bad", "Loss starts after the router.")
 
 
 def load_verdict(result):
-    """How much does the delay increase when the connection is busy?"""
+    """Delay increase on a busy connection."""
     busy = [result[key] for key in ("down_ms", "up_ms") if key in result]
     if "idle_ms" not in result or not busy:
         return
     rise = max(0.0, max(busy) - result["idle_ms"])
     if rise < 30:
-        verdict("good", f"Delay rises {rise:.0f} ms under load. This is low.")
+        verdict("good", f"Delay rises {rise:.0f} ms under load. Low.")
     elif rise < 100:
-        verdict("fair", f"Delay rises {rise:.0f} ms under load. Calls and games can lag during large downloads.")
+        verdict("fair", f"Delay rises {rise:.0f} ms under load. Calls and games may lag.")
     else:
-        verdict("bad", f"Delay rises {rise:.0f} ms under load. Calls and games will lag during large downloads.")
+        verdict("bad", f"Delay rises {rise:.0f} ms under load. Calls and games will lag.")
 
 
 def call_verdict(results):
-    """Results: {server: numbers}. Uses the best server, because one server can be busy."""
+    """Results: {server: numbers}. The best server counts, because one can be busy."""
     if not results:
-        verdict("bad", "No reply. This network can block voice and video calls.")
+        verdict("bad", "No reply. Calls may be blocked.")
         return
 
     def level(r):
@@ -779,11 +764,11 @@ def call_verdict(results):
         return int(missing > 1 or r["jitter_ms"] > 30 or r["avg_ms"] > 300)
 
     verdict(*(("good", "Good for voice and video calls."),
-              ("fair", "Calls work, but the sound can break up at times."),
+              ("fair", "Calls work, but may break up."),
               ("bad", "Bad for calls."))[min(level(r) for r in results.values())])
 
 
-# Companies that make certificates for public websites.
+# Public certificate companies.
 PUBLIC_ISSUERS = ("let's encrypt", "digicert", "sectigo", "google trust", "globalsign", "amazon", "ssl.com",
                   "ssl corp", "godaddy", "entrust", "zerossl", "buypass", "certum", "microsoft", "cloudflare",
                   "identrust", "internet security research group", "comodo", "usertrust", "actalis", "harica")
@@ -793,14 +778,14 @@ def tamper_verdict(invented, same, redirected, page, issuers):
     """Same: True, False or None for each name. Issuers: {host: issuer or error}."""
     signs, missing = [], page not in ("unchanged", "CHANGED") or None in same
     if redirected:
-        signs.append("The network catches DNS questions that go to other servers.")
+        signs.append("DNS to other servers is redirected.")
     if invented:
-        signs.append("DNS gives answers for names that do not exist.")
+        signs.append("DNS answers for names that do not exist.")
     usable = [m for m in same if m is not None]
     if len(usable) > 1 and not any(usable):
-        signs.append("Your DNS answers do not agree with encrypted DNS.")
+        signs.append("DNS does not match encrypted DNS.")
     if page == "CHANGED":
-        signs.append("An unencrypted web page was changed, or a sign-in page took its place.")
+        signs.append("A web page was changed, or replaced by a sign-in page.")
     strange = []
     for issuer in issuers.values():
         if issuer == "certificate check failed":
@@ -810,14 +795,14 @@ def tamper_verdict(invented, same, redirected, page, issuers):
         elif not any(name in issuer.lower() for name in PUBLIC_ISSUERS):
             strange.append(issuer)
     if strange:
-        signs.append(f"Something may open your encrypted traffic: {strange[0].rstrip('.')}. Work networks and "
-                     "antivirus programs do this.")
+        signs.append(f"Encrypted traffic may be inspected: {strange[0].rstrip('.')}. "
+                     "Normal with work networks and antivirus.")
     for text in signs:
         verdict("bad", text)
     if not signs:
         text = "No sign of tampering."
         if False in usable:
-            text += " A different DNS answer is common for large websites."
+            text += " Large sites often have more than one DNS answer."
         if missing:
             text += " Some checks got no reply."
         verdict("fair" if missing else "good", text)
@@ -826,17 +811,17 @@ def tamper_verdict(invented, same, redirected, page, issuers):
 def throttle_verdict(first, last):
     change = (last / first - 1) * 100
     if change > -20:
-        verdict("good", "No sign of throttling. The speed did not fall.")
+        verdict("good", "No sign of throttling.")
     elif change > -50:
-        verdict("fair", f"The speed fell {-change:.0f} %. A busy network can cause this. Test again later.")
+        verdict("fair", f"The speed fell {-change:.0f} %. Maybe a busy network. Test again later.")
     else:
-        verdict("bad", f"The speed fell {-change:.0f} % and stayed low. This looks like throttling, but a "
-                       "busy network can do the same. Test again later.")
+        verdict("bad", f"The speed fell {-change:.0f} % and stayed low. Throttling, or a busy network. "
+                       "Test again later.")
 
 
 # ---------------------------------------------------------------- stored data
 def move_old_settings():
-    """Keep the settings and history from an older name of the program."""
+    """Move the folder from an older name of the program."""
     old = next((folder for folder in OLD_DATA_DIRS if folder.is_dir()), None)
     if old and not DATA_DIR.exists():
         try:
@@ -1154,7 +1139,7 @@ def closest(servers):
 
 
 def find_servers(country):
-    """Find the closest servers. The country selects which part of the list to measure."""
+    """Find the closest servers in this part of the world."""
     region = next((r for r, codes in COUNTRIES.items() if country in codes.split()), None)
     near = [s for s in SERVERS if s[1] in NEAR[region].split()] if region else SERVERS
     live(f"  Finding the closest of {len(near)} servers...")
@@ -1266,7 +1251,7 @@ def health_check(config, history):
     live("  Clock...")
     offset = clock_offset() if internet_up else None
     divider()
-    row("Clock compared with NTP", "no reply" if offset is None else f"{offset:+.2f} s")
+    row("Clock offset", "no reply" if offset is None else f"{offset:+.2f} s")
     live("  Public address...")
     address = public_ip() if internet_up else None
     old = previous.get("public_ip")
@@ -1540,7 +1525,7 @@ def dns_query(name, kind="A", server="1.1.1.1", timeout=2):
 
 
 def dns_encrypted(name, kind="A"):
-    """The same question over HTTPS, so that the network cannot change the answer."""
+    """DNS over HTTPS, which the network cannot change."""
     try:
         conn, response = open_url(f"https://8.8.8.8/resolve?name={name}&type={kind}", timeout=5)
         try:
@@ -1557,14 +1542,14 @@ _owners = {}
 
 
 def network_number(address):
-    """Return the network (AS) number that an address belongs to, or None."""
+    """Network (AS) number of an address, or None."""
     name = ".".join(reversed(address.split("."))) + ".origin.asn.cymru.com"
     answer = dns_query(name, "TXT") or dns_encrypted(name, "TXT")
     return answer[0].split("|")[0].split()[0] if answer and answer[0].strip() else None
 
 
 def owner(address):
-    """Return the name of the company that owns an address."""
+    """The company that owns an address."""
     if address not in _owners:
         ip = ipaddress.ip_address(address)
         if ip in ipaddress.ip_network("100.64.0.0/10"):
@@ -1613,7 +1598,7 @@ def wifi_info(adapter):
 
 # ---------------------------------------------------------------- path
 def parse_hop(text, target):
-    """Return the address of the router that answered a ping with a short life."""
+    """The router that answered a ping with a short life."""
     if parse_ping(text):
         return target
     for line in text.splitlines():
@@ -1752,12 +1737,12 @@ def tamper_test():
         page = pool.submit(web_page)
         issuers = [(host, pool.submit(certificate_issuer, host)) for host in DNS_NAMES]
         answered = sum(bool(f.result()) for f in fake)
-        row("Invented names answered", f"{answered} of 3 (normal: 0)")
+        row("Fake names answered", f"{answered} of 3 (normal: 0)")
         checked = [m.result() for m in match]
         usable = [m for m in checked if m is not None]
-        row("DNS same as encrypted", f"{sum(usable)} of {len(usable)}" if usable else "no reply")
+        row("DNS matches encrypted", f"{sum(usable)} of {len(usable)}" if usable else "no reply")
         row("DNS redirected", "no" if redirect.result() is None else "YES")
-        row("Unencrypted web page", page.result())
+        row("Plain web page", page.result())
         divider()
         for host, issuer in issuers:
             row(f"Cert, {host}", issuer.result())
@@ -1768,7 +1753,7 @@ def tamper_test():
 
 # ---------------------------------------------------------------- call test
 def call_test(seconds=10, rate=50):
-    """Send small packets at the speed of a voice call to public call (STUN) servers."""
+    """Send packets like a voice call to public STUN servers."""
     heading("Call test, ms")
     servers = []
     for name, host, port in CALL_SERVERS:
@@ -1916,7 +1901,7 @@ def throttle_test(args, config, seconds):
 
 # ---------------------------------------------------------------- live mode
 class Keys:
-    """Look for a key without a wait. Restores the terminal at the end."""
+    """Read keys without waiting."""
 
     def __enter__(self):
         self.saved = None
@@ -2200,7 +2185,7 @@ def main(again=False, arguments=None):
             run["speed"] = speed_test(args, adapter, config)
         elif not online:
             heading("Speed")
-            line("No reply from the internet, so the other tests were not done.")
+            line("No internet. Other tests skipped.")
         show_average(run)
     finally:
         clear_live()
@@ -2210,7 +2195,7 @@ def main(again=False, arguments=None):
 
 
 def section(test, *values):
-    """Do one test. A fault in it must not stop the other tests."""
+    """Do one test. If it fails, the others go on."""
     try:
         return test(*values)
     except Exception as error:
@@ -2274,18 +2259,18 @@ def read_key(flush=True, watch=False):
 
 
 MENU = [
-    ("1", "Full test", "2 min", "Network, speed, path, world ping, tamper and call tests", ["--full"]),
-    ("2", "Quick test", "25 s", "Network check and one short speed test", ["--quick"]),
+    ("1", "Full test", "2 min", "Network, speed, path, world, tamper, call", ["--full"]),
+    ("2", "Quick test", "25 s", "Network check, short speed test", ["--quick"]),
     ("3", "Network check", "15 s", "Adapter, Wi-Fi, DNS, clock and ping", ["--health"]),
     ("4", "Speed test", "80 s", "Download, upload and delay under load", ["--speed"]),
-    ("5", "Live ping", "no limit", "Graph that records the time of each drop", ["--live"]),
-    ("6", "Throttle hunter", "90 s", "Does the speed fall in a long download? Uses a lot of data", ["--throttle"]),
-    ("7", "Path", "15 s", "Each stop on the way to an address, and who owns it", ["--path"]),
+    ("5", "Live ping", "no limit", "Graph, logs each drop", ["--live"]),
+    ("6", "Throttle hunter", "90 s", "Long download. Uses a lot of data", ["--throttle"]),
+    ("7", "Path", "15 s", "Each hop, and who owns it", ["--path"]),
     ("8", "World ping", "10 s", "Delay to 11 cities", ["--world"]),
-    ("9", "Tamper check", "5 s", "Does this network change your DNS or web traffic?", ["--tamper"]),
-    ("0", "Call test", "12 s", "Lost and late packets in a voice call", ["--call"]),
+    ("9", "Tamper check", "5 s", "Is your DNS or web traffic changed?", ["--tamper"]),
+    ("0", "Call test", "12 s", "Lost and late packets", ["--call"]),
     ("H", "History", "", "Averages of your last 30 tests", ["--history"]),
-    ("S", "Settings", "", "Your homelab, devices, servers and test length", ["--settings"]),
+    ("S", "Settings", "", "Homelab, devices, servers, test length", ["--settings"]),
     ("X", "Close", "", "", None),
 ]
 
@@ -2407,7 +2392,7 @@ def settings():
         if key == "X":
             return
         if key == "1":
-            print("\n  The address of a large file on your own server. See the README.")
+            print("\n  A large file on your own server. See the README.")
             answer = input("  Address (Enter = keep, off = remove): ").strip()
             if answer.lower() == "off":
                 config["homelab"] = ""
@@ -2472,7 +2457,7 @@ def next_step():
         key = read_key(flush=first, watch=True)
         first = False
         if key == "resize" and BOARD.shown:
-            # On the normal screen, draw again only if the layout changes or the lines are too long.
+            # On the normal screen, draw again only if needed.
             size = shutil.get_terminal_size((80, 20))
             fits = len(BOARD.lines()) + 3 <= size.lines
             if fits or (BOARD.columns(), fits) != shape or BOARD.drawn > size.columns:

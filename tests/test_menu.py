@@ -23,7 +23,7 @@ t.press(ENTER)
 equal("Enter on Close: exit code", t.closed(), 0)
 check("Close leaves no menu", MENU not in t.scrollback(), t.scrollback())
 
-for key, name, result in (("8", "world ping", "Taipei"), ("9", "tamper check", "Invented names answered +0 of 3"),
+for key, name, result in (("8", "world ping", "Taipei"), ("9", "tamper check", "Fake names answered +0 of 3"),
                           ("0", "call test", "Good for voice"), ("3", "network check", "Wi-Fi signal"),
                           ("h", "history", "")):
     t = Terminal()
@@ -39,8 +39,8 @@ check("path: asks for the address", t.press("7", "Address or name"), t.text())
 check("path: Enter uses 1.1.1.1", t.press(ENTER, END) and "Path to 1.1.1.1" in t.text(), t.text())
 check("M opens the menu", t.press("m", MENU), t.text())
 check("the menu remembers the line", t.wait(selected(7)), t.text())
-check("tamper check", t.press("9", END) and t.scrollback().count("Invented names") == 1, t.scrollback())
-check("R runs it again", t.press("r", END) and t.scrollback().count("Invented names") == 2, t.scrollback())
+check("tamper check", t.press("9", END) and t.scrollback().count("Fake names") == 1, t.scrollback())
+check("R runs it again", t.press("r", END) and t.scrollback().count("Fake names") == 2, t.scrollback())
 t.press("x")
 equal("X closes", t.closed(), 0)
 check("no error text", "Traceback" not in t.scrollback(), t.scrollback())

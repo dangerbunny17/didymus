@@ -17,7 +17,7 @@ def full_test(columns, lines):
         text in t.text() for text in ("Full test", "Settings", "   Close")), t.text())
     check(f"{size}: title", "DIDYMUS" in t.text() or "JOHN 20:25" in t.text(), t.text())
     t.press("9", END)
-    check(f"{size}: tamper check, no menu", "Invented names" in t.text() and MENU not in t.scrollback() + t.text(), t.text())
+    check(f"{size}: tamper check, no menu", "Fake names" in t.text() and MENU not in t.scrollback() + t.text(), t.text())
     t.press("m", MENU)
     t.press("1", seconds=1)
     check(f"{size}: the full test ends", t.wait(END, 60), t.text())

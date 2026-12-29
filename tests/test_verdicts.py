@@ -23,12 +23,12 @@ NO_LOSS, AFTER = ("good", "No loss."), ("bad", "Loss starts after the router")
 expect("ping: no loss", p.ping_verdict, loss(0, 0, 0, 0), NO_LOSS)
 expect("ping: one server", p.ping_verdict, loss(0, 10, 0, 0), ("good", "Only Cloudflare lost packets"))
 expect("ping: after the router", p.ping_verdict, loss(0, 10, 20, 10), AFTER)
-expect("ping: before the router", p.ping_verdict, loss(10, 10, 20, 10), ("bad", "between this computer and the router"))
+expect("ping: before the router", p.ping_verdict, loss(10, 10, 20, 10), ("bad", "starts before the router"))
 expect("ping: router ignores ping", p.ping_verdict, loss(100, 10, 20, 0), AFTER)
-expect("ping: nothing answers", p.ping_verdict, loss(None, 100, 100, 100), ("bad", "No ping reply from the internet"))
+expect("ping: nothing answers", p.ping_verdict, loss(None, 100, 100, 100), ("bad", "No ping reply"))
 
-for rise, level, part in ((0, "good", "This is low"), (29, "good", "This is low"), (30, "fair", "can lag"),
-                          (99, "fair", "can lag"), (100, "bad", "will lag"), (390, "bad", "will lag")):
+for rise, level, part in ((0, "good", "load. Low."), (29, "good", "load. Low."), (30, "fair", "may lag"),
+                          (99, "fair", "may lag"), (100, "bad", "will lag"), (390, "bad", "will lag")):
     wanted = (level, f"rises {rise} ms"), (level, part)
     for direction, values in (("download", (10 + rise, 10)), ("upload", (10, 10 + rise))):
         result = {"idle_ms": 10, "down_ms": values[0], "up_ms": values[1]}
@@ -56,25 +56,25 @@ for name, numbers, wanted in (
 expect("call: the best server counts", p.call_verdict, ({"a": call(lost=50), "b": call()},), GOOD)
 expect("call: no reply", p.call_verdict, ({},), ("bad", "No reply"))
 
-for last, level, part in ((120, "good", "did not fall"), (81, "good", "did not fall"), (79, "fair", "fell 21 %"),
+for last, level, part in ((120, "good", "No sign of throttling"), (81, "good", "No sign of throttling"), (79, "fair", "fell 21 %"),
                           (51, "fair", "fell 49 %"), (50, "bad", "fell 50 %"), (29, "bad", "fell 71 %")):
     expect(f"throttle: 100 to {last}", p.throttle_verdict, (100, last), (level, part))
 
 ISSUERS = {"w": "Let's Encrypt", "g": "Sectigo Limited", "d": "DigiCert Inc"}
 YES, CLEAN = [True] * 3, "No sign of tampering."
-CATCH, INVENT = ("bad", "catches DNS questions"), ("bad", "names that do not exist")
+CATCH, INVENT = ("bad", "is redirected"), ("bad", "names that do not exist")
 for name, values, wanted in (
         ("clean", (0, YES, False, "unchanged", ISSUERS), [("good", CLEAN)]),
-        ("one DNS answer differs", (0, [True, False, True], False, "unchanged", ISSUERS), [("good", "is common for large")]),
+        ("one DNS answer differs", (0, [True, False, True], False, "unchanged", ISSUERS), [("good", "Large sites")]),
         ("some checks fail", (0, [None, True, True], False, "no answer: timed out", ISSUERS), [("fair", "got no reply")]),
         ("DNS redirect", (3, YES, True, "unchanged", ISSUERS), [CATCH, INVENT]),
-        ("company filter", (0, YES, False, "unchanged", {**ISSUERS, "g": "Zscaler Inc."}), [("bad", "traffic: Zscaler Inc.")]),
+        ("company filter", (0, YES, False, "unchanged", {**ISSUERS, "g": "Zscaler Inc."}), [("bad", "inspected: Zscaler Inc.")]),
         ("bad certificate", (0, YES, False, "unchanged", {**ISSUERS, "g": "certificate check failed"}),
          [("bad", "certificate that is not trusted")]),
         ("certificate timeout", (0, YES, False, "unchanged", {**ISSUERS, "g": "no answer: timed out"}),
          [("fair", "got no reply")]),
         ("hotel sign-in page", (3, [False] * 3, True, "CHANGED", ISSUERS),
-         [CATCH, INVENT, ("bad", "do not agree"), ("bad", "sign-in page")])):
+         [CATCH, INVENT, ("bad", "does not match"), ("bad", "sign-in page")])):
     expect(f"tamper: {name}", p.tamper_verdict, values, *wanted)
 
 p.verdict = real_verdict
