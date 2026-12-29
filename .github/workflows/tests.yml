@@ -19,6 +19,7 @@ jobs:
         include:
           - { os: ubuntu-22.04, python: "3.8" }      # the oldest version in the README
           - { os: ubuntu-latest, python: "3.13" }
+          - { os: macos-latest, python: "3.13" }     # Apple Silicon
           - { os: windows-latest, python: "3.13" }   # without the terminal tests
     steps:
       - uses: actions/checkout@v7
