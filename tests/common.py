@@ -9,11 +9,11 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent)]
-os.environ.setdefault("THIRDSEAL_DIR", tempfile.mkdtemp(prefix="thirdseal-test-"))
+os.environ.setdefault("DIDYMUS_DIR", tempfile.mkdtemp(prefix="didymus-test-"))
 
-import thirdseal as program  # noqa: E402
+import didymus as program  # noqa: E402
 
-# The real private file is beside thirdseal.py. Tests must never read, change or delete it.
+# The real private file is beside didymus.py. Tests must never read, change or delete it.
 program.PRIVATE_FILE = program.DATA_DIR / "test_private.json"
 
 _results = []

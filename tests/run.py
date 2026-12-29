@@ -16,9 +16,9 @@ ALONE = {"test_traffic"}           # measures speed and delay, so nothing else c
 
 
 def run(name):
-    with tempfile.TemporaryDirectory(prefix="thirdseal-test-", ignore_cleanup_errors=True) \
-            if sys.version_info >= (3, 10) else tempfile.TemporaryDirectory(prefix="thirdseal-test-") as folder:
-        environment = {**os.environ, "THIRDSEAL_DIR": folder, "PYTHONUTF8": "1", "TERM": "xterm-256color"}
+    with tempfile.TemporaryDirectory(prefix="didymus-test-", ignore_cleanup_errors=True) \
+            if sys.version_info >= (3, 10) else tempfile.TemporaryDirectory(prefix="didymus-test-") as folder:
+        environment = {**os.environ, "DIDYMUS_DIR": folder, "PYTHONUTF8": "1", "TERM": "xterm-256color"}
         for key in ("NO_COLOR", "COLUMNS", "LINES"):
             environment.pop(key, None)
         try:

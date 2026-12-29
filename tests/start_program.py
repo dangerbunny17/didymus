@@ -8,5 +8,5 @@ import fake_network
 fake_network.install(float(os.environ.get("TEST_TRANSFER_SECONDS", "0")))
 try:
     sys.exit(program.start())
-except (KeyboardInterrupt, EOFError):       # the same as the end of thirdseal.py
+except (KeyboardInterrupt, EOFError):       # the same as the end of didymus.py
     print()

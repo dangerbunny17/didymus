@@ -19,10 +19,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         pass
 
 
-equal("update address is this repo's main branch", p.UPDATE_URL.split("/", 3)[3], "dangerbunny17/thirdseal/main/thirdseal.py")
+equal("update address is this repo's main branch", p.UPDATE_URL.split("/", 3)[3], "dangerbunny17/didymus/main/didymus.py")
 server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
 threading.Thread(target=server.serve_forever, daemon=True).start()
-p.UPDATE_URL = f"http://127.0.0.1:{server.server_address[1]}/thirdseal.py"
+p.UPDATE_URL = f"http://127.0.0.1:{server.server_address[1]}/didymus.py"
 source = Path(p.__file__).read_bytes()
 major, minor = map(int, p.VERSION.split(".")[:2])
 

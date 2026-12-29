@@ -21,7 +21,7 @@ UP, DOWN, ENTER, CTRL_C = b"\x1b[A", b"\x1b[B", b"\n", b"\x03"
 class Terminal:
     def __init__(self, columns=104, lines=52, folder=None, arguments=(), transfer_seconds=0):
         self.columns, self.lines = columns, lines
-        self.folder = folder or tempfile.mkdtemp(prefix="thirdseal-test-")
+        self.folder = folder or tempfile.mkdtemp(prefix="didymus-test-")
         self.history, self.waiting = [], ""
         self.normal, self.second = [[] for _ in range(lines)], [[] for _ in range(lines)]
         self.on_second, self.saved, self.y, self.x = False, (0, 0), 0, 0
@@ -30,7 +30,7 @@ class Terminal:
         self.code = None
         self.process, self.file = pty.fork()
         if self.process == 0:
-            os.environ.update(THIRDSEAL_DIR=self.folder, TEST_TRANSFER_SECONDS=str(transfer_seconds),
+            os.environ.update(DIDYMUS_DIR=self.folder, TEST_TRANSFER_SECONDS=str(transfer_seconds),
                               TERM="xterm-256color", PYTHONUTF8="1")
             for key in ("COLUMNS", "LINES", "NO_COLOR"):
                 os.environ.pop(key, None)

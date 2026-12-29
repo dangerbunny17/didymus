@@ -1,36 +1,40 @@
-# THIRD SEAL
+<img src="assets/icon.svg" width="128" alt="An open hand with a nail mark">
+
+# DIDYMUS
 
 A full network test for the terminal. One Python file, no packages to install, no ads.
 
 ```text
-        ________  __________  ____     _____ _________    __
-       /_  __/ / / /  _/ __ \/ __ \   / ___// ____/   |  / /
-        / / / /_/ // // /_/ / / / /   \__ \/ __/ / /| | / /
-       / / / __  // // _, _/ /_/ /   ___/ / /___/ ___ |/ /___
-      /_/ /_/ /_/___/_/ |_/_____/   /____/_____/_/  |_/_____/
+          ____  __________  ____  _____  _______
+         / __ \/  _/ __ \ \/ /  |/  / / / / ___/
+        / / / // // / / /\  / /|_/ / / / /\__ \
+       / /_/ // // /_/ / / / /  / / /_/ /___/ /
+      /_____/___/_____/ /_/_/  /_/\____//____/
 
-      I looked, and there before me was a black horse!
-      Revelation 6:5
+      "Unless I see the nail marks... I will not believe."
+      John 20:25
 ```
+
+Didymus is the other name of the apostle Thomas, who did not believe it until he saw it himself. Before version 4.0, this program was THIRD SEAL.
 
 > This project was vibecoded — built with Claude (Anthropic) as the implementation engine.
 > The product vision, design, and workflow logic are human; the code is AI-assisted.
 
 ## Why
 
-Internet providers know the addresses of the popular speed tests, and can treat that traffic differently. THIRD SEAL does not use Ookla or Netflix servers. It downloads from several hosting companies near you, and also from an ordinary public download site. You can add your own server too.
+Internet providers know the addresses of the popular speed tests, and can treat that traffic differently. DIDYMUS does not use Ookla or Netflix servers. It downloads from several hosting companies near you, and also from an ordinary public download site. You can add your own server too.
 
 ## Run it
 
 You need Python 3.8 or later. It is written for Windows, Linux and macOS.
 
 ```text
-git clone https://github.com/dangerbunny17/thirdseal.git
-cd thirdseal
-python thirdseal.py
+git clone https://github.com/dangerbunny17/didymus.git
+cd didymus
+python didymus.py
 ```
 
-You can also download only `thirdseal.py` and run it. On Linux and macOS, the command can be `python3`.
+You can also download only `didymus.py` and run it. On Linux and macOS, the command can be `python3`.
 
 The results are in boxes. In a window of 166 columns by 42 lines or larger, the full test fits on one screen. In a smaller window, the boxes are below each other, and the window follows the current test. To see other boxes while a test runs, use the arrow keys, PgUp, PgDn, Home or the mouse wheel. End goes back to the current test. If you change the window size during or after a test, the boxes are drawn again to fit. Below 65 columns or 15 lines, the results are a plain list. Colors separate the numbers (blue = download, purple = upload). The dot beside a verdict is green, orange or red. To turn colors off, set `NO_COLOR=1`.
 
@@ -134,12 +138,12 @@ The address is `https://speed.example.com/1GB.bin`.
 
 The program does not send a user name or password, so the file cannot be behind a login page.
 
-### 4. Tell THIRD SEAL
+### 4. Tell DIDYMUS
 
 Open **Settings > Homelab file** and paste the address. The program checks that it works. Or use the command:
 
 ```text
-python thirdseal.py --homelab https://speed.example.com/1GB.bin
+python didymus.py --homelab https://speed.example.com/1GB.bin
 ```
 
 ### Add devices
@@ -147,8 +151,8 @@ python thirdseal.py --homelab https://speed.example.com/1GB.bin
 The network check can also ping your devices, or check that a port is open. Use **Settings > Add a device**, or:
 
 ```text
-python thirdseal.py --add NAS 192.168.1.50
-python thirdseal.py --add Plex 192.168.1.60:32400
+python didymus.py --add NAS 192.168.1.50
+python didymus.py --add Plex 192.168.1.60:32400
 ```
 
 ## Settings
@@ -163,11 +167,11 @@ python thirdseal.py --add Plex 192.168.1.60:32400
 | Connections | 1 to 32 at the same time. Normal: 6 |
 | Check for updates | Compares your version with the one on GitHub |
 
-Settings are saved in the `.thirdseal` folder in your home folder. They are not in this folder, so they do not go to GitHub.
+Settings are saved in the `.didymus` folder in your home folder. They are not in this folder, so they do not go to GitHub.
 
 ### Optional private file
 
-To carry your settings with the program, put a file named `thirdseal_private.json` beside `thirdseal.py`:
+To carry your settings with the program, put a file named `didymus_private.json` beside `didymus.py`:
 
 ```json
 {
@@ -183,16 +187,18 @@ To carry your settings with the program, put a file named `thirdseal_private.jso
 Each test also has a command, for scripts and scheduled tasks. Add `--no-wait` to stop the program at the end.
 
 ```text
-python thirdseal.py --full --no-wait
-python thirdseal.py --path example.com
-python thirdseal.py --help
+python didymus.py --full --no-wait
+python didymus.py --path example.com
+python didymus.py --help
 ```
 
 ## Updates
 
-There is no installer. To update, replace `thirdseal.py`, or run `git pull` in the folder. Your settings and history stay.
+There is no installer. To update, replace `didymus.py`, or run `git pull` in the folder. Your settings and history stay.
 
-To check for a new version, use **Settings > Check for updates**, or `python thirdseal.py --update`. The program does not check by itself, and it does not change its own file.
+If you used THIRD SEAL: the first start of DIDYMUS moves your settings and history from the `.thirdseal` folder to `.didymus`. A `thirdseal_private.json` file still works, and `python thirdseal.py` starts DIDYMUS.
+
+To check for a new version, use **Settings > Check for updates**, or `python didymus.py --update`. The program does not check by itself, and it does not change its own file.
 
 ## Data use
 
@@ -202,7 +208,7 @@ A speed test uses as much data as your connection can move in that time. At 100 
 
 ## Privacy
 
-There is no account, and the program does not send your results anywhere. Results stay in the `.thirdseal` folder. To remove everything, delete that folder and the program.
+There is no account, and the program does not send your results anywhere. Results stay in the `.didymus` folder. To remove everything, delete that folder and the program.
 
 The tests must contact other servers, and those servers see your public address, as with any website:
 
