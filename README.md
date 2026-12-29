@@ -2,7 +2,7 @@
 
 # DIDYMUS
 
-A full network test for the terminal. One Python file, no packages to install, no ads.
+Comprehensive Network Test.
 
 ```text
       ██████  ██ ██████  ██    ██ ███    ███ ██    ██ ███████
@@ -14,8 +14,6 @@ A full network test for the terminal. One Python file, no packages to install, n
       "Unless I see the nail marks... I will not believe."
       John 20:25
 ```
-
-Didymus is the other name of the apostle Thomas, who did not believe it until he saw it himself. The logo is his traditional symbol, a carpenter's square and a spear. Before version 4.0, this program was THIRD SEAL.
 
 > This project was vibecoded — built with Claude (Anthropic) as the implementation engine.
 > The product vision, design, and workflow logic are human; the code is AI-assisted.
