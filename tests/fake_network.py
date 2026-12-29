@@ -41,8 +41,8 @@ def install(seconds_per_transfer=0.0):
             return real_open(url, *values, **names)
         return Answer(), Answer()
 
-    def transfer(self, seconds, label):
-        p.live("  " + label)
+    def transfer(self, seconds, label, start=""):
+        p.transfer_progress(label, start, self.upload, 123.4, 0.5)     # drawn one time, then it waits
         p.time.sleep(seconds_per_transfer)
         if "RackNerd" in label:
             raise OSError("CERTIFICATE_VERIFY_FAILED")

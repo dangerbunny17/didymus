@@ -60,7 +60,7 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
 
-VERSION = "3.8"
+VERSION = "3.9"
 
 # ---------------------------------------------------------------- settings
 # Fixed download servers. These are used if the private file contains
@@ -377,7 +377,7 @@ class Dashboard:
         self.panels = {}
         self.speeds = {}           # all speed samples, for the two graphs
         self.expected = {}
-        self.status = ""           # the progress line below the boxes
+        self.status = ""           # progress, on the line where the next result comes
         self.drawn = 0             # width of the results on the screen
         self.lock = threading.RLock()                  # only one thread draws at a time
         self.done, self.watcher = threading.Event(), None
@@ -449,7 +449,7 @@ class Dashboard:
 
     def view(self):
         """Return (lines in view, highest value of top)."""
-        room, height = shutil.get_terminal_size((80, 20)).lines - 2, len(self.lines())
+        room, height = shutil.get_terminal_size((80, 20)).lines - 1, len(self.lines())
         return (room, 0) if height <= room else (room - 1, height - room + 1)
 
     def stop_watching(self):
@@ -468,19 +468,25 @@ class Dashboard:
     def add(self, title):
         with self.lock:
             self.panels[title.replace(",", " ").split()[0]] = [title]
+            self.status = ""
             self.draw()
 
     def write(self, text):
         with self.lock:
             self.panels[list(self.panels)[-1]].append(text)
+            self.status = ""                           # the result replaces the progress
             self.draw()
 
+    def progress(self, text):
+        with self.lock:
+            self.status = clip(text, self.BOX - 4)
+            if text:                                   # if empty, the next result draws it
+                self.draw()
+
     def feed(self, key, mbps):
-        """Add one speed sample. The graphs move while a test runs."""
+        """Add one speed sample. The next progress line draws the graph."""
         if self.on:
             self.speeds[key].append(mbps)
-            if len(self.speeds[key]) % 2:
-                self.draw()
 
     @staticmethod
     def box(title, lines, width, height=0):
@@ -500,6 +506,8 @@ class Dashboard:
 
     def panel(self, name, height=0, width=BOX):
         title, *lines = self.panels.get(name, [self.plan[name]])
+        if self.status and name in self.panels and name == list(self.panels)[-1]:
+            lines.append(self.status)
         return self.box(title, lines, width, height)
 
     def small_graph(self, key, width):
@@ -602,13 +610,7 @@ class Dashboard:
                         "Up, Down, PgUp, PgDn: scroll   End: current test")
                 shown.append(" " * self.margin + paint(text[:width], GRAY))
             sys.stdout.write("\033[H" + "".join(text + "\033[K\n" for text in shown) + "\033[J")
-            self.write_status()
-
-    def write_status(self):
-        width = shutil.get_terminal_size((80, 20)).columns - 1
-        text = " " * (self.margin - 2) + self.status if self.status else ""
-        sys.stdout.write("\r" + text[:width].ljust(width))
-        sys.stdout.flush()
+            sys.stdout.flush()
 
     def show(self):
         """Show the results. If they are too high for the window, use the normal screen,
@@ -647,21 +649,27 @@ def heading(text):
         print("\n" + paint(text, f"1;{GOLD}"))
 
 
-def live(text):
-    """Show progress on one line. Does nothing if the output goes to a file."""
+def live(text, boxed=None):
+    """Show progress on one line. Does nothing if the output goes to a file.
+    Boxed: a different text for the box of the current test."""
     if BOARD.on:
-        with BOARD.lock:
-            BOARD.status = text
-            BOARD.write_status()
+        BOARD.progress(boxed or (paint(text.strip(), GRAY) if text else ""))
     elif sys.stdout.isatty():
         width = shutil.get_terminal_size((80, 20)).columns - 1
         sys.stdout.write("\r" + text[:width].ljust(width))
         sys.stdout.flush()
 
 
+def transfer_progress(label, start, upload, speed, done):
+    """Start: the first columns of the result. The speed is in the column of the average."""
+    color = UP if upload else DOWN
+    live(f"  {label:<31} [{'#' * int(done * 20):<20}] {speed:7.0f} Mbps",
+         f"{start} {paint(f'{speed:6.1f}', color)}  {paint(bar(done, 1, 12), color)}")
+
+
 def clear_live():
     live("")
-    if sys.stdout.isatty():
+    if not BOARD.on and sys.stdout.isatty():
         sys.stdout.write("\r")
 
 
@@ -1307,8 +1315,9 @@ class Transfer:
                     return
                 self.stop.wait(0.3)
 
-    def run(self, seconds, label):
+    def run(self, seconds, label, start_text=""):
         """Return (average, lowest and highest Mbps, bytes moved, delays in ms)."""
+        live(f"  {label}...", f"{start_text}      -")
         workers = [threading.Thread(target=self._worker, args=(i,), daemon=True)
                    for i in range(self.streams)]
         delays = []
@@ -1343,7 +1352,7 @@ class Transfer:
                 speed = (total - old[1]) * 8 / (now - old[0]) / 1e6
                 done = min(1.0, (now - start) / (WARMUP + seconds))
                 BOARD.feed("up" if self.upload else "down", speed)
-                live(f"  {label:<31} [{'#' * int(done * 20):<20}] {speed:7.0f} Mbps")
+                transfer_progress(label, start_text, self.upload, speed, done)
                 if done >= 1:
                     break
                 if not any(w.is_alive() for w in workers):
@@ -1406,7 +1415,7 @@ def speed_test(args, adapter, config):
             delay = "-" if delay is None else f"{delay:.0f}"
             transfer = Transfer(url, key == "up", args.streams)
             try:
-                mbps, low, high, moved, delays = transfer.run(seconds, f"{word}: {name}")
+                mbps, low, high, moved, delays = transfer.run(seconds, f"{word}: {name}", f"{name[:24]:<24} {delay:>4}")
             except (OSError, ValueError) as error:
                 used += sum(transfer.counts)
                 row(name[:24], f"no result: {explain(error)}", 24)

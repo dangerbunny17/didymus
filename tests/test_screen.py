@@ -5,6 +5,8 @@ import time
 from common import check, equal, finish
 from terminal import CTRL_C, DOWN, Terminal
 
+# A download that runs: name, ping, speed and a bar, in the box
+PROGRESS = "│ (\\S[^│\n]{23}) [ \\d-]{4} [ \\d.]{6}  [\u2588-\u258f]"
 MENU, END = "Select a test", "R = run again    M = menu    X = close"
 
 
@@ -79,9 +81,9 @@ equal("resize during a test: X closes", t.closed(), 0)
 t = Terminal(213, 52, transfer_seconds=6)          # the window must change while one test still runs
 t.wait(MENU)
 t.press("1")
-check("full test: the first download runs", t.wait("Download: ", 30), t.text())
+check("full test: the first download runs, with its progress in the box", t.wait(PROGRESS, 30), t.text())
 for columns, lines in ((150, 45), (115, 40), (90, 30), (213, 35), (213, 52)):
-    label = re.search(r"Download: [^\[]+", t.text())
+    label = re.search(PROGRESS, t.text())
     t.resize(columns, lines)
     begin = time.time()
     t.wait(seconds=3)
@@ -94,7 +96,7 @@ for columns, lines in ((150, 45), (115, 40), (90, 30), (213, 35), (213, 52)):
     if columns == 90:                               # one download has time for about 3 sizes
         old = label.group().strip() if label else ""
         for _ in range(20):
-            if old not in t.text() and "Download: " in t.text():
+            if old not in t.text() and re.search(PROGRESS, t.text()):
                 break
             t.wait(seconds=0.5)
 t.press(CTRL_C, "Stopped")
@@ -105,7 +107,7 @@ HOME, END_KEY, PAGE_DOWN = b"\x1b[H", b"\x1b[F", b"\x1b[6~"
 t = Terminal(120, 30, transfer_seconds=6)          # start in a small window, and scroll during a test
 t.wait(MENU)
 t.press("1")
-check("small window: boxes during a test", t.wait("Download: ", 30) and t.on_second and "─ Speed, Mbps ─" in t.text(), t.text())
+check("small window: boxes during a test", t.wait(PROGRESS, 30) and t.on_second and "─ Speed, Mbps ─" in t.text(), t.text())
 t.press(HOME)
 check("scroll: Home shows the logo", "REV 6:5" in t.text() and "Lines 1-" in t.text(), t.text())
 t.press(DOWN * 3)
@@ -114,7 +116,7 @@ t.press(PAGE_DOWN * 5)
 check("scroll: PgDn shows the last box", "Lines 4-" not in t.text() and "─ Speed, Mbps ─" not in t.text(), t.text())
 equal("scroll: all boxes are complete", t.broken(), [])
 t.press(END_KEY)
-check("scroll: End shows the current test", "─ Speed, Mbps ─" in t.text() and "Download: " in t.text(), t.text())
+check("scroll: End shows the current test", "─ Speed, Mbps ─" in t.text() and bool(re.search(PROGRESS, t.text())), t.text())
 t.press(CTRL_C, "Stopped")
 t.press("x")
 equal("scroll, then Ctrl+C: closes", t.closed() is not None and "Traceback" not in t.scrollback(), True)
