@@ -127,4 +127,7 @@ equal("first answer: none", p.first_answer(wait, [(0, None), (0, {})]), None)
 # ---- on Windows, isatty is true for NUL
 done = subprocess.run([sys.executable, p.__file__, "--version"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, timeout=20)
 equal("no input and no output: it ends", done.returncode, 0)
+
+# ---- how long the test took
+equal("minutes", [p.minutes(n) for n in (0, 9.9, 71.73, 600)], ["0:00", "0:09", "1:11", "10:00"])
 finish()

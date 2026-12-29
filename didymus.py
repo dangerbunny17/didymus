@@ -63,10 +63,12 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
 
-VERSION = "5.2.0"            # big change . new feature . fix
+VERSION = "5.3.0"            # big change . new feature . fix
 # What each version changed, newest first. The update screen of older copies shows this.
 CHANGES = {
-    "5.2.0": "Your adapter and router show up right away on Windows, and the network check is faster on networks that block pings.",
+    "5.3.0": "The full test shows how long it took, on the last line.",
+    "5.2.0": "Your adapter and router show up right away on Windows, and the network check is faster "
+             "on networks that block pings.",
     "5.1.0": "The path test (7) shows where each router is, and says if the address itself didn't answer. "
              "You can paste a full web address.",
     "5.0.1": "Removed the Vultr server in New Jersey, because it was slow.",
@@ -420,6 +422,7 @@ class Dashboard:
 
     def __init__(self):
         self.on, self.shown, self.run, self.plan, self.margin = False, False, {}, (), 0
+        self.took = ""             # the time of the full test, for the last line
         self.panels = {}
         self.speeds = {}           # all speed samples, for the two graphs
         self.expected = {}
@@ -2332,6 +2335,7 @@ def main(again=False, arguments=None):
         sys.stdout.reconfigure(errors="replace")
     windows_colors()
 
+    BOARD.took = ""
     config = load_config()
     long_test = args.seconds or 60
     args.seconds = args.seconds or config.get("seconds", SECONDS)
@@ -2386,7 +2390,7 @@ def main(again=False, arguments=None):
             test()
             return 0
 
-    run = {"time": datetime.now().isoformat(timespec="seconds")}
+    run, begin = {"time": datetime.now().isoformat(timespec="seconds")}, time.perf_counter()
     panels = [] if args.speed else ["Network", "Ping, ms"]
     if not (args.health or args.speed or args.quick or args.url):
         panels += ["Path to 1.1.1.1, ms", "World, ms", "Tamper check", "Call test, ms"]
@@ -2418,6 +2422,7 @@ def main(again=False, arguments=None):
             heading("Speed")
             line("No reply from the internet, so the other tests were skipped.")
         show_average(run)
+        BOARD.took = f"Took {minutes(time.perf_counter() - begin)}"
     finally:
         clear_live()
         BOARD.finish()
@@ -2832,14 +2837,21 @@ def ask_path():
     return ["--path", host] if host and not host.startswith("-") else ["--path"]
 
 
+def minutes(seconds):
+    return f"{int(seconds) // 60}:{int(seconds) % 60:02d}"
+
+
 def next_step():
     """Keep the window open, also after an error. Return r, m or x."""
     if not interactive():
         BOARD.close(keep=True)
+        if BOARD.took:
+            print(f"  {BOARD.took}")
         return "x"
 
     def ask():
-        print("\n" + " " * max(2, BOARD.margin) + "R = run again    M = menu    X = close", flush=True)
+        print("\n" + " " * max(2, BOARD.margin) + "R = run again    M = menu    X = close"
+              + (f"    {BOARD.took}" if BOARD.took else ""), flush=True)
 
     ask()
     shape, first = (BOARD.columns(), _second_screen), True
