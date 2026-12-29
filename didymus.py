@@ -41,6 +41,7 @@ import ctypes
 import http.client
 import ipaddress
 import json
+import math
 import os
 import platform
 import random
@@ -62,9 +63,11 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
 
-VERSION = "5.0.1"            # big change . new feature . fix
+VERSION = "5.1.0"            # big change . new feature . fix
 # What each version changed, newest first. The update screen of older copies shows this.
 CHANGES = {
+    "5.1.0": "The path test (7) shows where each router is, and says if the address itself didn't answer. "
+             "You can paste a full web address.",
     "5.0.1": "Removed the Vultr server in New Jersey, because it was slow.",
     "5.0": "Much faster: the network check, path, world and tamper tests now do their work at the same time. "
            "DIDYMUS also looks for a new version every time you open the menu.",
@@ -1728,14 +1731,66 @@ def find_hop(target, stop):
     return None
 
 
-def follow_path(host, stops=24):
-    """Return (problem, routers in order, their delays, their owners)."""
+def host_name(text):
+    """The name in a pasted web address, or the text as it is."""
+    try:
+        return urlsplit(text if "//" in text else "//" + text).hostname or text
+    except ValueError:
+        return text
+
+
+def get_facts(url):
+    """The JSON answer of a web address, or an empty dict."""
+    try:
+        conn, response = open_url(url, timeout=3)
+        try:
+            data = json.loads(response.read(20000).decode("utf-8", "replace"))
+        finally:
+            conn.close()
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError, http.client.HTTPException):
+        return {}
+
+
+def position(facts):
+    try:
+        latitude, longitude = map(float, facts["loc"].split(","))
+        return latitude, longitude
+    except (KeyError, ValueError, AttributeError):
+        return None
+
+
+def too_far(here, there, ms):
+    """Light in a cable goes 100 km and back in 1 ms. 150 km more, because places are not exact."""
+    if not here or not there or ms is None:
+        return False
+    a, b, c, d = map(math.radians, here + there)
+    part = math.sin((c - a) / 2) ** 2 + math.cos(a) * math.cos(c) * math.sin((d - b) / 2) ** 2
+    return 12742 * math.asin(math.sqrt(min(1.0, part))) > ms * 100 + 150
+
+
+def find_place(address):
+    """Return (city, position). Two services must agree on the country, because one is often wrong."""
+    if not ipaddress.ip_address(address).is_global:
+        return "", None
+    facts = get_facts(f"https://ipinfo.io/{address}/json")
+    if facts.get("anycast"):
+        return "many places", None
+    other = get_facts(f"https://ipwho.is/{address}").get("country_code")
+    country, city = facts.get("country"), facts.get("city")
+    if not city or other not in (None, country):
+        return "", None
+    return f"{city}, {facts.get('region') if country == 'US' else country}", position(facts)
+
+
+def follow_path(host, stops=24, places=False):
+    """Return (problem, routers in order, their delays, their owners, their places, if the last one is the host)."""
     try:
         target = socket.getaddrinfo(host, None, socket.AF_INET)[0][4][0]
     except OSError:
-        return "server name not found", [], {}, {}
+        return "server name not found", [], {}, {}, {}, False
     if SYSTEM != "Windows" and not shutil.which("ping"):
-        return "no ping program on this computer", [], {}, {}
+        return "no ping program on this computer", [], {}, {}, {}, False
 
     def shortest(address):
         """Some routers never answer a ping, so stop after 2."""
@@ -1752,19 +1807,27 @@ def follow_path(host, stops=24):
             hops.pop()
         real = [h for h in dict.fromkeys(hops) if h]
         times, names = pool.map(shortest, real), pool.map(owner, real)
-        return "", hops, dict(zip(real, times)), dict(zip(real, names))
+        here = pool.submit(get_facts, "https://ipinfo.io/json") if places else None
+        found = dict(zip(real, pool.map(find_place, real))) if places else {}
+        times = dict(zip(real, times))
+        cities = {h: "" if too_far(position(here.result()), spot, times[h]) else city
+                  for h, (city, spot) in found.items()}
+        return "", hops, times, dict(zip(real, names)), cities, target in hops
 
 
 def path_test(host, job=None):
-    """Job: the same work, already started."""
+    """Job: the same work, already started. The boxes have no space for the places."""
+    host = host_name(host)
     heading(f"Path to {host}, ms")
     live("  Following the path...")
-    problem, hops, times, names = job.result() if job else follow_path(host)
+    problem, hops, times, names, cities, arrived = job.result() if job else follow_path(host, places=True)
     if problem:
         row("Path", problem)
         return
     if not hops:
         row("Path", "no router answered")
+    if any(cities.values()):
+        line(paint(f"{'':<5} {'':<15} {'ms':>6}  {'near':<26} owner", GRAY))
     silent = 0
     for stop, address in enumerate(hops, 1):
         if address is None:
@@ -1777,7 +1840,11 @@ def path_test(host, job=None):
             continue
         delay = times[address]
         text = "-" if delay is None else f"{delay:.1f}"
-        line(f"{stop:<5} {address:<15} {text:>6}  " + paint(names[address][:20], GRAY))
+        line(f"{stop:<5} {address:<15} {text:>6}  " + (f"{cities[address][:25]:<26} " if any(cities.values()) else "")
+             + paint(names[address][:20].rstrip(" ,"), GRAY))
+    if hops and not arrived:
+        divider()
+        line("The address itself didn't answer, so the path stops here.")
 
 
 # ---------------------------------------------------------------- world

@@ -46,14 +46,14 @@ Pick one with the arrow keys and Enter, or press its key.
 | 4 | Speed test | 80 s | Download, upload, and how much they slow everything else down |
 | 5 | Live ping | no limit | Draws a graph and logs every drop until you stop it |
 | 6 | Throttle hunter | 90 s | Checks if a long download gets slower |
-| 7 | Path | 5 s | Shows every hop to an address and who owns it |
+| 7 | Path | 5 s | Shows every hop to an address, where it is and who owns it |
 | 8 | World ping | 3 s | Pings 11 cities |
 | 9 | Tamper check | 5 s | Checks if something is changing your DNS or web traffic |
 | 0 | Call test | 12 s | Counts lost and late packets, like on a voice call |
 
 The full test fits on one screen if your window is at least 166 columns by 42 lines. If it's smaller, the view follows the test that's running, and you can scroll with the arrow keys, PgUp, PgDn or the mouse wheel. End takes you back to the current test. A really small window gets a plain list. If you don't want colors, set `NO_COLOR=1`.
 
-In the path test, a step that says "no reply" is usually fine. Some routers pass your traffic along but don't answer pings themselves.
+In the path test, a step that says "no reply" is usually fine. Some routers pass your traffic along but don't answer pings themselves. The places come from two free databases, so treat them as a good guess. If the two disagree on the country, or the ping is too fast for the distance, DIDYMUS leaves the place empty. In the full test there's no room for places, so it doesn't look them up.
 
 ## What the dots mean
 
@@ -161,7 +161,7 @@ The tests do have to talk to other servers, and those can see your public addres
 | Speed | Cloudflare, DataPacket, Vultr, Hetzner, RackNerd, SpeedyPage, Linux download sites |
 | Ping, DNS and clock | Cloudflare, Google, Quad9 |
 | World ping | Servers in 11 cities, some at Amazon and Microsoft |
-| Path | Team Cymru, to look up who owns each hop |
+| Path | Team Cymru, to look up who owns each hop. Test 7 also sends the address of each hop to ipinfo.io and ipwho.is, to find where it is |
 | Tamper check | Mozilla, and three public websites |
 | Call test | Cloudflare, Google |
 | Update check | GitHub, when you open the menu, unless you turn it off |

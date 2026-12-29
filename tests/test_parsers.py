@@ -77,6 +77,31 @@ equal("owner: public address", p.owner("1.1.1.1"), "Cloudflare, Inc.")
 equal("owner: private address", p.owner("10.0.0.1"), "private network")
 equal("owner: address inside a provider", p.owner("100.70.1.1"), "ISP internal")
 
+for text, wanted in (("https://github.com/some/page?x=1", "github.com"), ("github.com/page", "github.com"),
+                     ("http://example.com:8080", "example.com"), ("1.1.1.1", "1.1.1.1"), ("NAS", "nas")):
+    equal(f"path: {text}", p.host_name(text), wanted)
+
+# ---- places of routers
+washington, sweden, london = (38.9, -77.0), (67.9, 20.2), (51.5, -0.1)
+equal("3 ms is too fast for Sweden", p.too_far(washington, sweden, 3.0), True)
+equal("80 ms is possible for London", p.too_far(washington, london, 80.0), False)
+equal("3 ms is possible in the same city", p.too_far(washington, (39.0, -77.5), 3.0), False)
+equal("no position: no opinion", p.too_far(None, sweden, 3.0), False)
+real, answers = p.get_facts, {}
+p.get_facts = lambda url: answers["one" if "ipinfo" in url else "two"]
+US = {"city": "Ashburn", "region": "Virginia", "country": "US", "loc": "39.0,-77.5"}
+for name, one, two, wanted in (
+        ("both agree", US, {"country_code": "US"}, ("Ashburn, Virginia", (39.0, -77.5))),
+        ("they do not agree", US, {"country_code": "SE"}, ("", None)),
+        ("only the first answers", US, {}, ("Ashburn, Virginia", (39.0, -77.5))),
+        ("no answer", {}, {}, ("", None)),
+        ("another country", {"city": "London", "country": "GB", "loc": "bad"}, {}, ("London, GB", None)),
+        ("many places", {"anycast": True, "city": "Brisbane"}, {}, ("many places", None))):
+    answers.update(one=one, two=two)
+    equal(f"place: {name}", p.find_place("8.8.8.8"), wanted)
+equal("place: a private address is not sent", (p.find_place("192.168.1.1"), p.find_place("100.64.0.1")), (("", None),) * 2)
+p.get_facts = real
+
 if os.name == "nt":                # the direct ping of Windows, on this computer only
     found = p.windows_ping("127.0.0.1", 3)
     equal("windows_ping: three replies", [(status, address) for status, address, _ in found], [(0, "127.0.0.1")] * 3)
