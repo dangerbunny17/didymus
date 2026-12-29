@@ -2,7 +2,10 @@
 import os
 import socket
 import struct
+import subprocess
+import sys
 import threading
+import time
 
 from common import check, equal, finish, program as p
 
@@ -106,5 +109,22 @@ if os.name == "nt":                # the direct ping of Windows, on this compute
     found = p.windows_ping("127.0.0.1", 3)
     equal("windows_ping: three replies", [(status, address) for status, address, _ in found], [(0, "127.0.0.1")] * 3)
     check("windows_ping: short times", all(0 <= ms < 1000 for _, _, ms in found), found)
+    link = p.windows_adapter()
+    check("windows_adapter: all facts", set(link) == {"gateway", "adapter", "mbps", "wifi"} and link["adapter"], link)
     equal("ping: no loss to this computer", p.ping("127.0.0.1", 2)["loss"], 0.0)
+
+# ---- the first answer wins, and a blocked server does not stop it
+def wait(item):
+    time.sleep(item[0])
+    return item[1]
+
+
+start = time.time()
+equal("first answer", p.first_answer(wait, [(1.5, "slow"), (0.1, None), (0.2, {}), (0.3, 0.0)]), 0.0)
+check("first answer: no wait for the slow one", time.time() - start < 1.2)
+equal("first answer: none", p.first_answer(wait, [(0, None), (0, {})]), None)
+
+# ---- on Windows, isatty is true for NUL
+done = subprocess.run([sys.executable, p.__file__, "--version"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, timeout=20)
+equal("no input and no output: it ends", done.returncode, 0)
 finish()

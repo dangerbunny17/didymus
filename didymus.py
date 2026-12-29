@@ -58,14 +58,15 @@ import textwrap
 import threading
 import time
 import traceback
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
 
-VERSION = "5.1.0"            # big change . new feature . fix
+VERSION = "5.2.0"            # big change . new feature . fix
 # What each version changed, newest first. The update screen of older copies shows this.
 CHANGES = {
+    "5.2.0": "Your adapter and router show up right away on Windows, and the network check is faster on networks that block pings.",
     "5.1.0": "The path test (7) shows where each router is, and says if the address itself didn't answer. "
              "You can paste a full web address.",
     "5.0.1": "Removed the Vultr server in New Jersey, because it was slow.",
@@ -179,7 +180,7 @@ UPLOADS = [("Cloudflare, nearest", "https://speed.cloudflare.com/__up")]
 UPLOAD_CHUNK = 25_000_000      # bytes in each upload request
 PING_TARGETS = [("Cloudflare", "1.1.1.1"), ("Google", "8.8.8.8"), ("Quad9", "9.9.9.9")]
 LATENCY_TARGET = ("1.1.1.1", 443)
-IP_TRACE_URL = "https://1.1.1.1/cdn-cgi/trace"
+TRACE_URLS = ["https://1.1.1.1/cdn-cgi/trace", "https://www.cloudflare.com/cdn-cgi/trace"]
 DNS_NAMES = ["wikipedia.org", "github.com", "debian.org"]
 NTP_SERVERS = ["time.cloudflare.com", "162.159.200.1", "time.google.com"]
 STREAMS = 6                    # connections at the same time
@@ -954,31 +955,36 @@ class PingOptions(ctypes.Structure):
 
 
 def windows_ping(address, count=1, ttl=128):
-    """Send pings, 0.3 s apart. The ping program of Windows waits 1 s between them.
+    """Send pings, 0.3 s apart, without a wait for the one before.
     Return a list of (status, address that answered, ms). Status 0 is a reply, 11013 is a router on the way."""
     library = ctypes.WinDLL("iphlpapi")
     library.IcmpCreateFile.restype = ctypes.c_void_p
     library.IcmpSendEcho.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_char_p, ctypes.c_uint16,
                                      ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32]
     library.IcmpCloseHandle.argtypes = [ctypes.c_void_p]
-    handle = library.IcmpCreateFile()
-    if handle in (None, ctypes.c_void_p(-1).value):
-        raise OSError("ping is not available")
     target, data = struct.unpack("=I", socket.inet_aton(address))[0], b"didymus " * 4
-    options, reply, found = PingOptions(ttl=ttl), ctypes.create_string_buffer(512), []
-    try:
-        for number in range(count):
+
+    def one(number):
+        time.sleep(number * 0.3)
+        handle = library.IcmpCreateFile()
+        if handle in (None, ctypes.c_void_p(-1).value):
+            raise OSError("ping is not available")
+        try:
+            options, reply = PingOptions(ttl=ttl), ctypes.create_string_buffer(512)
             start = time.perf_counter()
             answers = library.IcmpSendEcho(handle, target, data, len(data), ctypes.byref(options), reply, len(reply), 1000)
             took = (time.perf_counter() - start) * 1000
-            if answers:
-                source, status, ms = struct.unpack_from("=4sII", reply)
-                found.append((status, socket.inet_ntoa(source), max(ms, min(took, ms + 1))))   # Windows rounds down
-            if number < count - 1:
-                time.sleep(max(0.0, 0.3 - took / 1000))
-    finally:
-        library.IcmpCloseHandle(handle)
-    return found
+            if not answers:
+                return None
+            source, status, ms = struct.unpack_from("=4sII", reply)
+            return status, socket.inet_ntoa(source), max(ms, min(took, ms + 1))        # Windows rounds down
+        finally:
+            library.IcmpCloseHandle(handle)
+
+    if count == 1:
+        return [found for found in [one(0)] if found]
+    with ThreadPoolExecutor(max_workers=count) as pool:
+        return [found for found in pool.map(one, range(count)) if found]
 
 
 def ping(host, count=10):
@@ -1016,38 +1022,53 @@ def ping_text(result):
     return "{min:5.1f} {avg:5.1f} {max:5.1f} {jitter:5.1f} {loss:5.0f}".format(**result)
 
 
-def parse_windows_routes(text):
-    """Find the default gateway in 'route print' output (lowest metric)."""
-    found = re.findall(r"^\s*0\.0\.0\.0\s+0\.0\.0\.0\s+(\d[\d.]+)\s+\S+\s+(\d+)", text, re.M)
-    return min(found, key=lambda item: int(item[1]))[0] if found else None
+class Gateway(ctypes.Structure):
+    pass
 
 
-def router():
-    """The router address. On Windows this is much faster than connection_info."""
-    if SYSTEM == "Windows":
-        return parse_windows_routes(command(["route", "print", "-4"]))
-    return connection_info()["gateway"]
+class Adapter(ctypes.Structure):
+    """The start of IP_ADAPTER_ADDRESSES in Windows."""
+
+
+Gateway._fields_ = [("length", ctypes.c_uint64), ("next", ctypes.POINTER(Gateway)),
+                    ("address", ctypes.POINTER(ctypes.c_ubyte * 16)), ("size", ctypes.c_int)]
+Adapter._fields_ = [
+    ("length", ctypes.c_uint32), ("index", ctypes.c_uint32), ("next", ctypes.POINTER(Adapter)),
+    ("lists", ctypes.c_void_p * 5), ("suffix", ctypes.c_void_p), ("description", ctypes.c_void_p),
+    ("name", ctypes.c_wchar_p), ("mac", ctypes.c_ubyte * 8), ("mac_length", ctypes.c_uint32),
+    ("flags", ctypes.c_uint32), ("mtu", ctypes.c_uint32), ("kind", ctypes.c_uint32), ("status", ctypes.c_uint32),
+    ("index6", ctypes.c_uint32), ("zones", ctypes.c_uint32 * 16), ("prefix", ctypes.c_void_p),
+    ("speed", ctypes.c_uint64), ("receive", ctypes.c_uint64), ("wins", ctypes.c_void_p),
+    ("gateway", ctypes.POINTER(Gateway))]
+
+
+def windows_adapter():
+    """The adapter that goes to the internet. PowerShell gives the same facts, but needs seconds."""
+    library, best, size = ctypes.WinDLL("iphlpapi"), ctypes.c_uint32(), ctypes.c_uint32(30000)
+    if library.GetBestInterface(struct.unpack("=I", socket.inet_aton("1.1.1.1"))[0], ctypes.byref(best)):
+        return {}
+    for _ in range(3):             # 111: the buffer is too small, and size is now correct
+        memory = ctypes.create_string_buffer(size.value)
+        error = library.GetAdaptersAddresses(socket.AF_INET, 0x8E, None, memory, ctypes.byref(size))
+        if error != 111:
+            break
+    place = ctypes.cast(memory, ctypes.POINTER(Adapter))
+    while not error and place:
+        found = place.contents
+        if found.index == best.value:
+            gateway = found.gateway and socket.inet_ntoa(bytes(found.gateway.contents.address.contents)[4:8])
+            known = 0 < found.speed < 2 ** 63
+            return {"gateway": gateway or None, "adapter": found.name, "mbps": found.speed // 1_000_000 if known else None,
+                    "wifi": {71: True, 6: False}.get(found.kind)}
+        place = found.next
+    return {}
 
 
 def connection_info():
     """Find the router address, network adapter and link speed."""
     info = {"gateway": None, "adapter": None, "mbps": None, "wifi": None}
     if SYSTEM == "Windows":
-        script = (
-            "$r=Get-NetRoute -DestinationPrefix 0.0.0.0/0 -EA Stop|"
-            "Sort-Object {$_.RouteMetric+$_.InterfaceMetric}|Select-Object -First 1;"
-            "$a=Get-NetAdapter -InterfaceIndex $r.InterfaceIndex;"
-            "@{g=$r.NextHop;n=$a.Name;s=[string]$a.Speed;m=[string]$a.PhysicalMediaType}"
-            "|ConvertTo-Json -Compress")
-        try:
-            data = json.loads(command(["powershell", "-NoProfile", "-Command", script], 25))
-            info["gateway"], info["adapter"] = data.get("g"), data.get("n")
-            info["mbps"] = int(data["s"]) // 1_000_000 if data.get("s") else None
-            info["wifi"] = "802.11" in (data.get("m") or "")
-        except (ValueError, KeyError, TypeError, AttributeError):
-            pass
-        if not info["gateway"] or info["gateway"] == "0.0.0.0":
-            info["gateway"] = parse_windows_routes(command(["route", "print", "-4"]))
+        info.update(windows_adapter())
     elif SYSTEM == "Darwin":
         text = command(["route", "-n", "get", "default"])
         gateway = re.search(r"gateway:\s*(\d[\d.]+)", text)
@@ -1119,25 +1140,35 @@ def dns_direct(server, name, timeout=2):
     return delay if reply_id == query_id and (flags & 15) == 0 and answers > 0 else None
 
 
+def first_answer(work, items):
+    """Do the work for all items at the same time. Return the first result that is not empty."""
+    pool = ThreadPoolExecutor(max_workers=len(items))
+    try:
+        for job in as_completed([pool.submit(work, item) for item in items]):
+            if job.result() not in (None, {}):
+                return job.result()
+        return None
+    finally:
+        pool.shutdown(wait=False)
+
+
 def clock_offset():
     """Seconds between this clock and internet time (NTP), or None."""
-    for server in NTP_SERVERS:
-        try:
-            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
-                sock.settimeout(2)
-                sent = time.time()
-                sock.sendto(b"\x23" + 47 * b"\0", (server, 123))
-                reply = sock.recv(512)
-                received = time.time()
-            if len(reply) < 48:
-                continue
-            seconds, fraction = struct.unpack(">II", reply[40:48])
-            if seconds:
-                server_time = seconds - 2208988800 + fraction / 2 ** 32
-                return (sent + received) / 2 - server_time
-        except OSError:
-            continue
-    return None
+    return first_answer(ntp_offset, NTP_SERVERS)
+
+
+def ntp_offset(server):
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.settimeout(2)
+            sent = time.time()
+            sock.sendto(b"\x23" + 47 * b"\0", (server, 123))
+            reply = sock.recv(512)
+            received = time.time()
+    except OSError:
+        return None
+    seconds, fraction = struct.unpack(">II", reply[40:48]) if len(reply) >= 48 else (0, 0)
+    return (sent + received) / 2 - (seconds - 2208988800 + fraction / 2 ** 32) if seconds else None
 
 
 def open_url(url, method="GET", length=None, timeout=8, small_buffer=False, tries=4):
@@ -1183,9 +1214,13 @@ def http_problem(status):
 
 
 def cloudflare_trace():
-    """Your public address, country and closest Cloudflare site, as a dict."""
+    """Your public address, country and closest Cloudflare site, as a dict. Some networks block 1.1.1.1."""
+    return first_answer(read_trace, TRACE_URLS) or {}
+
+
+def read_trace(url):
     try:
-        conn, response = open_url(IP_TRACE_URL, timeout=5)
+        conn, response = open_url(url, timeout=3)
         try:
             text = response.read(4096).decode("utf-8", "replace")
         finally:
@@ -1289,18 +1324,14 @@ def health_check(config, history):
     previous = next((r["health"] for r in reversed(history) if r.get("health")), {})
     devices = config["devices"]
 
-    def link_facts():
-        found = connection_info()
-        return found, wifi_info(found["adapter"]) if found["wifi"] else []
-
-    def router_ping():
-        address = router()
-        return address, ping(address) if address else None
-
+    live("  Looking up your adapter and router...")
+    link = connection_info()
+    gateway = link["gateway"]
     # Everything starts at the same time. The results show in a fixed order.
     pool = ThreadPoolExecutor(max_workers=40)
     try:
-        facts, first = pool.submit(link_facts), pool.submit(router_ping)
+        first = pool.submit(ping, gateway) if gateway else None
+        wifi = pool.submit(wifi_info, link["adapter"]) if link["wifi"] else None
         others = [pool.submit(ping, ip) for _, ip in PING_TARGETS]
         checks = [pool.submit(check_device, target) for target in devices.values()]
         names = [pool.submit(dns_system, name) for name in DNS_NAMES]
@@ -1309,16 +1340,16 @@ def health_check(config, history):
                                pool.submit(tcp_ms, "2606:4700:4700::1111", 443))
 
         # 1. Link between this computer and the network
-        live("  Looking up your adapter and router...")
-        link, wifi = facts.result()
         result = {"adapter": link["adapter"], "link_mbps": link["mbps"]}
         kind = {True: "Wi-Fi", False: "cable", None: "type unknown"}[link["wifi"]]
         row("Adapter", f"{link['adapter']}, {kind}" if link["adapter"] else "none found")
         row("Time", f"{datetime.now():%Y-%m-%d %H:%M:%S}")
         if link["mbps"]:
             row("Link speed", f"{link['mbps']} Mbps")
-        for name, text in wifi:
-            row(name, text)
+        if wifi:
+            live("  Reading the Wi-Fi signal...")
+            for name, text in wifi.result():
+                row(name, text)
 
         # 2. DNS changes names (github.com) into addresses
         live("  Asking DNS servers...")
@@ -1332,9 +1363,7 @@ def health_check(config, history):
 
         # 3. Ping the router, internet and your devices
         live("  Pinging your router and the internet...")
-        gateway, answer = first.result()
-        if not gateway and link["gateway"]:
-            gateway, answer = link["gateway"], ping(link["gateway"])
+        answer = first.result() if first else None
         internet = [job.result() for job in others]
         device_results = [job.result() for job in checks]
         targets = ([("Router", gateway)] if gateway else []) + PING_TARGETS
@@ -1859,9 +1888,12 @@ def ping_world():
             address = socket.getaddrinfo(host, port, socket.AF_INET)[0][4][0]
         except OSError:
             return None, None, 100.0
-        times = [t for t in (tcp_ms(address, port, 3) for _ in range(6)) if t is not None]
-        if not times:
-            return None, None, 100.0
+        times = []
+        for number in range(6):
+            if number == 2 and not times:
+                return None, None, 100.0           # blocked, so do not wait for the others
+            delay = tcp_ms(address, port, 2)
+            times += [] if delay is None else [delay]
         return min(times), statistics.mean(times), 100.0 * (6 - len(times)) / 6
 
     with ThreadPoolExecutor(max_workers=len(WORLD)) as pool:
@@ -2298,8 +2330,7 @@ def main(again=False, arguments=None):
 
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(errors="replace")
-    if SYSTEM == "Windows" and sys.stdout.isatty():
-        os.system("")              # turns on colors in the old Windows console
+    windows_colors()
 
     config = load_config()
     long_test = args.seconds or 60
@@ -2381,10 +2412,8 @@ def main(again=False, arguments=None):
                 section(tamper_test, tamper)
             run["call"] = section(call_test)
         if online and not args.health:
-            with ThreadPoolExecutor(max_workers=1) as pool:
-                link = None if "health" in run else pool.submit(connection_info)
-                run["speed"] = speed_test(args, "", config)
-                run["speed"]["adapter"] = (link.result() if link else run["health"])["adapter"]
+            link = run.get("health") or connection_info()
+            run["speed"] = speed_test(args, link["adapter"], config)
         elif not online:
             heading("Speed")
             line("No reply from the internet, so the other tests were skipped.")
@@ -2478,7 +2507,13 @@ MENU = [
 
 
 def interactive():
-    return bool("--no-wait" not in sys.argv and sys.stdin and sys.stdin.isatty() and sys.stdout.isatty())
+    if "--no-wait" in sys.argv or not (sys.stdin and sys.stdin.isatty() and sys.stdout.isatty()):
+        return False
+    try:
+        os.get_terminal_size(sys.stdout.fileno())      # on Windows, isatty is also true for NUL
+        return True
+    except (OSError, ValueError):
+        return False
 
 
 def choose(title, items, selected=0, breaks=(), note=""):
@@ -2825,11 +2860,20 @@ def next_step():
             return key
 
 
+def windows_colors():
+    """Turn on colors in the old Windows console."""
+    if SYSTEM == "Windows" and sys.stdout.isatty():
+        library, mode = ctypes.WinDLL("kernel32"), ctypes.c_uint32()
+        library.GetStdHandle.restype = ctypes.c_void_p
+        screen = ctypes.c_void_p(library.GetStdHandle(-11))
+        if library.GetConsoleMode(screen, ctypes.byref(mode)):
+            library.SetConsoleMode(screen, mode.value | 4)
+
+
 def start():
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(errors="replace")
-    if SYSTEM == "Windows" and sys.stdout.isatty():
-        os.system("")              # turns on colors in the old Windows console
+    windows_colors()
     if "DIDYMUS_DIR" not in os.environ:
         move_old_settings()        # before the menu, because the settings screen can save
     arguments, again, step = sys.argv[1:], False, "r"
