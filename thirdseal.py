@@ -268,11 +268,14 @@ TITLE = r'''
 VERSE = "I looked, and there before me was a black horse!"
 
 
-def framed_banner():
-    """The frame, 100 columns wide, as a list of lines."""
-    version, width = f"v{VERSION}", 98
-    right = [""] + [paint(text, BOLD) for text in TITLE] + ["", " " + VERSE, ""]
-    body = ["  " + pad(paint(left, GOLD), 37) + text for left, text in zip(SCALES[1:], right)]
+def framed_banner(columns=100):
+    """The frame as a list of lines. Below 100 columns, it has no scales."""
+    version, width = f"v{VERSION}", columns - 2
+    right = [paint(text, BOLD) for text in TITLE] + ["", " " + VERSE]
+    if columns < 100:
+        body = ["  " + text for text in right]
+    else:
+        body = ["  " + pad(paint(left, GOLD), 37) + text for left, text in zip(SCALES[1:], [""] + right + [""])]
     top = "\u2550" * (width - len(version) - 6) + f"[ {version} ]\u2550\u2550"
     end = "\u2550\u2550[ REV 6:5 ]".ljust(width - 10, "\u2550") + "/" * 8 + "\u2550\u2550"
     side = paint("\u2551", GOLD)
@@ -344,6 +347,10 @@ class Dashboard:
         self.panels = {}
         self.speeds = {}           # all speed samples, for the two graphs
         self.expected = {}
+        self.status = ""           # the progress line below the boxes
+        self.drawn = 0             # width of the results on the screen
+        self.lock = threading.RLock()                  # only one thread draws at a time
+        self.done, self.watcher = threading.Event(), None
 
     def start(self, run, titles):
         """Titles: the panels that this run will fill, in any order."""
@@ -354,15 +361,36 @@ class Dashboard:
         self.plan = {title.split()[0].strip(","): title for title in titles}
         if self.on:
             second_screen(True)
+            self.status = ""
             self.draw()
+            self.done.clear()
+            self.watcher = threading.Thread(target=self.watch, args=(size,), daemon=True)
+            self.watcher.start()
+
+    def watch(self, size):
+        """Draw again when the size of the window changes, also while a test waits."""
+        changed = False
+        while not self.done.wait(0.1):
+            before, size = size, shutil.get_terminal_size((80, 20))
+            if size != before or changed:              # one more time after the last change
+                self.draw()
+            changed = size != before
+
+    def stop_watching(self):
+        self.done.set()
+        if self.watcher:
+            self.watcher.join()
+            self.watcher = None
 
     def add(self, title):
-        self.panels[title.replace(",", " ").split()[0]] = [title]
-        self.draw()
+        with self.lock:
+            self.panels[title.replace(",", " ").split()[0]] = [title]
+            self.draw()
 
     def write(self, text):
-        self.panels[list(self.panels)[-1]].append(text)
-        self.draw()
+        with self.lock:
+            self.panels[list(self.panels)[-1]].append(text)
+            self.draw()
 
     def feed(self, key, mbps):
         """Add one speed sample. The graphs move while a test runs."""
@@ -387,9 +415,9 @@ class Dashboard:
         return ([top + paint("\u2500" * (width - len(title) - 5) + "\u2510", GRAY)] + body
                 + [paint("\u2514" + "\u2500" * (width - 2) + "\u2518", GRAY)])
 
-    def panel(self, name, height=0):
+    def panel(self, name, height=0, width=BOX):
         title, *lines = self.panels.get(name, [self.plan[name]])
-        return self.box(title, lines, self.BOX, height)
+        return self.box(title, lines, width, height)
 
     def small_graph(self, key, width):
         """Two lines that show all speed samples, from the first test to the last."""
@@ -427,50 +455,67 @@ class Dashboard:
         columns = shutil.get_terminal_size((80, 20)).columns
         return 3 if columns >= 166 else 2 if columns >= 111 else 1
 
-    def compose(self):
-        """Return (lines, width) for the current size of the window."""
+    def compose(self, names, logo=True):
+        """Return (lines, width) for the current size of the window. Names: the panels to show."""
         count = self.columns()
         if count < 3:
-            return self.compose_narrow(count)
+            return self.compose_narrow(count, names, logo)
         frame = framed_banner()
         lines = [f"{left} {right}" for left, right in zip(frame, self.results(len(frame), self.WIDTH - 101))]
         for groups in self.ROWS:
-            groups = [[n for n in names if n in self.plan] for names in groups]
-            groups = [names for names in groups if names]
+            groups = [[n for n in group if n in names] for group in groups]
+            groups = [group for group in groups if group]
             if not groups:
                 continue
-            height = max(sum(len(self.panel(n)) for n in names) for names in groups)
+            height = max(sum(len(self.panel(n)) for n in group) for group in groups)
             columns = []
-            for names in groups:       # the last box in a column fills the space
-                stack = [text for n in names[:-1] for text in self.panel(n)]
-                columns.append(stack + self.panel(names[-1], height - len(stack)))
+            for group in groups:       # the last box in a column fills the space
+                stack = [text for n in group[:-1] for text in self.panel(n)]
+                columns.append(stack + self.panel(group[-1], height - len(stack)))
+            columns += [[" " * self.BOX] * height] * (3 - len(columns))
             lines += [" ".join(parts) for parts in zip(*columns)]
         return lines, self.WIDTH
 
-    def compose_narrow(self, count):
+    def compose_narrow(self, count, names, logo):
         """One or two columns of boxes, for a window that became smaller."""
         width = 109 if count == 2 else 63
-        wide = shutil.get_terminal_size((80, 20)).columns >= 102
-        lines = framed_banner() if wide else [paint(f"THIRD SEAL v{VERSION}", BOLD)]
+        lines = framed_banner(width) if logo else [paint(f"THIRD SEAL v{VERSION}", BOLD)]
         lines += self.results(11, width)
         stacks = [[] for _ in range(count)]
-        for name in [n for groups in self.ROWS for names in groups for n in names if n in self.plan]:
-            min(stacks, key=len).extend(self.panel(name))
+        for name in [n for groups in self.ROWS for group in groups for n in group if n in names]:
+            min(stacks, key=len).extend(self.panel(name, width=self.BOX if count == 2 else width))
         height = max(map(len, stacks))
         for stack in stacks:
             stack += [" " * self.BOX] * (height - len(stack))
         return lines + [" ".join(parts) for parts in zip(*stacks)], width
 
-    def lines(self):
-        lines, width = self.compose()
+    def lines(self, room=None):
+        """All results. With room (a number of lines), leave out boxes until the rest fits:
+        first the tests that did not start, then the oldest results."""
+        names = list(self.plan)
+        lines, width = self.compose(names)
+        if room and len(lines) > room:
+            lines, width = self.compose(names, logo=False)
+            hide = [n for n in reversed(names) if n not in self.panels] + list(self.panels)[:-1]
+            while len(lines) > room and hide:
+                names.remove(hide.pop(0))
+                lines, width = self.compose(names, logo=False)
         columns = shutil.get_terminal_size((80, 20)).columns
-        self.margin = max(1, (columns - width) // 2) if width > 63 else 1
+        self.margin = max(1, (columns - width) // 2)
         return [" " * self.margin + clip(text, columns - self.margin - 1) for text in lines]
 
     def draw(self):
-        """Draw during a test. If the window is too low, the last lines are not shown."""
-        lines = self.lines()[:shutil.get_terminal_size((80, 20)).lines - 2]
-        sys.stdout.write("\033[H" + "".join(text + "\033[K\n" for text in lines) + "\033[J")
+        """Draw during a test. The box of the current test is always shown."""
+        with self.lock:
+            room = shutil.get_terminal_size((80, 20)).lines - 2
+            lines = self.lines(room)[:room]
+            sys.stdout.write("\033[H" + "".join(text + "\033[K\n" for text in lines) + "\033[J")
+            self.write_status()
+
+    def write_status(self):
+        width = shutil.get_terminal_size((80, 20)).columns - 1
+        text = " " * (self.margin - 2) + self.status if self.status else ""
+        sys.stdout.write("\r" + text[:width].ljust(width))
         sys.stdout.flush()
 
     def show(self):
@@ -479,16 +524,19 @@ class Dashboard:
         lines = self.lines()
         second_screen(len(lines) + 3 <= shutil.get_terminal_size((80, 20)).lines)
         clear_screen()
+        self.drawn = max(map(visible, lines))
         sys.stdout.write("\n".join(lines) + "\n")
         sys.stdout.flush()
 
     def finish(self):
+        self.stop_watching()
         if self.on:
             self.on, self.shown = False, True
             self.show()
 
     def close(self, keep):
         """Leave the results. With keep, they stay in the terminal."""
+        self.stop_watching()
         if self.shown and _second_screen:
             second_screen(False)
             if keep:
@@ -509,10 +557,12 @@ def heading(text):
 
 def live(text):
     """Show progress on one line. Does nothing if the output goes to a file."""
-    if sys.stdout.isatty():
+    if BOARD.on:
+        with BOARD.lock:
+            BOARD.status = text
+            BOARD.write_status()
+    elif sys.stdout.isatty():
         width = shutil.get_terminal_size((80, 20)).columns - 1
-        if BOARD.on and text:
-            text = " " * (BOARD.margin - 2) + text
         sys.stdout.write("\r" + text[:width].ljust(width))
         sys.stdout.flush()
 
@@ -1845,7 +1895,7 @@ def averages(run):
     speed, health = run.get("speed") or {}, run.get("health") or {}
     values = []
     for key in ("down", "up"):     # only the speed test servers are in the average
-        speeds = [v for name, v in (speed.get(key) or {}).items()
+        speeds = [v for name, v in list((speed.get(key) or {}).items())
                   if name != "Homelab" and not name.startswith("Ordinary")]
         values.append(statistics.mean(speeds) if speeds else None)
     return values + [health.get(k) for k in ("ping_ms", "jitter_ms", "loss_pct")]
@@ -2277,10 +2327,10 @@ def next_step():
         key = read_key(flush=first, watch=True)
         first = False
         if key == "resize" and BOARD.shown:
-            # On the normal screen, draw again only if the layout changes.
-            lines = len(BOARD.lines()) + 3
-            fits = lines <= shutil.get_terminal_size((80, 20)).lines
-            if fits or (BOARD.columns(), fits) != shape:
+            # On the normal screen, draw again only if the layout changes or the lines are too long.
+            size = shutil.get_terminal_size((80, 20))
+            fits = len(BOARD.lines()) + 3 <= size.lines
+            if fits or (BOARD.columns(), fits) != shape or BOARD.drawn > size.columns:
                 BOARD.show()
                 ask()
                 shape = (BOARD.columns(), fits)

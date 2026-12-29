@@ -1,8 +1,9 @@
 """The layout in different windows, and after a resize."""
+import re
 import time
 
 from common import check, equal, finish
-from terminal import Terminal
+from terminal import CTRL_C, Terminal
 
 MENU, END = "Select a test", "R = run again    M = menu    X = close"
 
@@ -43,7 +44,7 @@ for columns, lines in ((104, 52), (120, 30)):
 
 t = full_test(213, 52)
 check("213x52: results use the second screen", t.on_second)
-for columns, lines in ((130, 52), (104, 52), (80, 30), (213, 52)):
+for columns, lines in ((160, 40), (115, 40), (104, 52), (70, 30), (213, 52)):
     before = t.wrapped
     t.resize(columns, lines)
     time.sleep(1.2)
@@ -52,6 +53,7 @@ for columns, lines in ((130, 52), (104, 52), (80, 30), (213, 52)):
     check(f"{size}: results are complete", all(s in results for s in ("Tamper check", "Taipei", "Average")), results)
     check(f"{size}: the keys are shown", END in t.text(), t.text())
     equal(f"{size}: nothing is wider than the window", t.wrapped - before, 0)
+    equal(f"{size}: all boxes are complete", t.broken(), [])
 check("back at 213x52: second screen again", t.on_second)
 t.press("m", MENU)
 t.resize(110, 30)
@@ -73,6 +75,31 @@ results = t.text() if t.on_second else t.scrollback()
 check("resize during a test: results", "Average" in results and "Speed, Mbps" in results, results)
 t.press("x")
 equal("resize during a test: X closes", t.closed(), 0)
+
+t = Terminal(213, 52, transfer_seconds=6)          # the window must change while one test still runs
+t.wait(MENU)
+t.press("1")
+check("full test: the first download runs", t.wait("Download: ", 30), t.text())
+for columns, lines in ((150, 45), (115, 40), (90, 30), (213, 35), (213, 52)):
+    label = re.search(r"Download: [^\[]+", t.text())
+    t.resize(columns, lines)
+    begin = time.time()
+    t.wait(seconds=3)
+    size = f"resize during a test to {columns}x{lines}"
+    check(f"{size}: drawn in 1.5 s, in the same test", time.time() - begin < 1.5 and label
+          and label.group().strip() in t.text(), t.text())
+    check(f"{size}: the current test is shown", "─ Speed, Mbps ─" in t.text(), t.text())
+    check(f"{size}: boxes use the new width", max(map(len, t.text().splitlines())) > min(columns, 166) * 0.65, t.text())
+    equal(f"{size}: all boxes are complete", t.broken(), [])
+    if columns == 90:                               # one download has time for about 3 sizes
+        old = label.group().strip() if label else ""
+        for _ in range(20):
+            if old not in t.text() and "Download: " in t.text():
+                break
+            t.wait(seconds=0.5)
+t.press(CTRL_C, "Stopped")
+t.press("x")
+equal("resize during a test, then Ctrl+C: closes", t.closed() is not None and "Traceback" not in t.scrollback(), True)
 
 t = full_test(213, 35)
 check("low window: results use the normal screen, which can scroll", not t.on_second)

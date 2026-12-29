@@ -40,6 +40,18 @@ class Terminal:
         fcntl.ioctl(self.file, termios.TIOCSWINSZ, struct.pack("HHHH", self.lines, self.columns, 0, 0))
 
     def resize(self, columns, lines):
+        # A real terminal cuts long lines on the second screen, and splits them on the normal screen.
+        self.second[:] = [line[:columns] for line in self.second]
+        split, y = [], self.y
+        for number, line in enumerate(self.normal):
+            parts = [line[i:i + columns] for i in range(0, max(1, len("".join(line).rstrip())), columns)]
+            if number < self.y and not self.on_second:
+                y += len(parts) - 1
+            split += parts
+        while len(split) > len(self.normal) and not split[-1]:
+            split.pop()
+        self.y = max(0, y - max(0, len(split) - len(self.normal)))
+        self.normal[:] = split
         for screen in (self.normal, self.second):
             while len(screen) < lines:
                 screen.append([])
@@ -56,6 +68,11 @@ class Terminal:
 
     def text(self):
         return "\n".join("".join(line).rstrip() for line in self._screen())
+
+    def broken(self):
+        """The lines on the screen that start or end with the side of a box, but not both."""
+        lines = [line.strip() for line in self.text().splitlines() if line.strip()]
+        return [line for line in lines if (line[0] in "│┌└├║╔╚") != (line[-1] in "│┐┘┤║╗╝")]
 
     def scrollback(self):
         """The scroll history and the normal screen: what stays after the program closes."""
