@@ -28,6 +28,15 @@ except KeyboardInterrupt:
     result = "stopped"
 equal("Windows key: Ctrl+C", result, "stopped")
 
+# Scroll keys during a test
+keys[:] = "\xe0H\xe0P\xe0Ix\xe0Q\xe0G\xe0O\xe0R"
+equal("Windows: scroll keys, other keys do nothing", p.scroll_keys(),
+      ["up", "down", "page up", "page down", "home", "end"])
+stopped = []
+p._thread = types.SimpleNamespace(interrupt_main=lambda: stopped.append(True))
+keys[:] = "\x03"
+equal("Windows: Ctrl+C during a test stops it", (p.scroll_keys(), stopped), ([], [True]))
+
 # The window changes from 200 to 100 columns while the program waits for a key.
 small, large = os.terminal_size((100, 40)), os.terminal_size((200, 50))
 p.shutil.get_terminal_size = lambda *_: sizes.pop(0) if len(sizes) > 1 else sizes[0]

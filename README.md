@@ -32,7 +32,7 @@ python thirdseal.py
 
 You can also download only `thirdseal.py` and run it. On Linux and macOS, the command can be `python3`.
 
-Use a full-screen window. At 166 columns by 42 lines or larger, the full test fits on one screen, in boxes. In a smaller window, the results are a list. If you change the window size during or after a full test, the boxes are drawn again to fit. During a test, a window that is too small shows the current test and leaves out other boxes. All results are shown at the end. Colors separate the numbers (blue = download, purple = upload). The dot beside a verdict is green, orange or red. To turn colors off, set `NO_COLOR=1`.
+The results are in boxes. In a window of 166 columns by 42 lines or larger, the full test fits on one screen. In a smaller window, the boxes are below each other, and the window follows the current test. To see other boxes while a test runs, use the arrow keys, PgUp, PgDn, Home or the mouse wheel. End goes back to the current test. If you change the window size during or after a test, the boxes are drawn again to fit. Below 65 columns or 15 lines, the results are a plain list. Colors separate the numbers (blue = download, purple = upload). The dot beside a verdict is green, orange or red. To turn colors off, set `NO_COLOR=1`.
 
 ## The menu
 

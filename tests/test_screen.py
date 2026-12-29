@@ -3,7 +3,7 @@ import re
 import time
 
 from common import check, equal, finish
-from terminal import CTRL_C, Terminal
+from terminal import CTRL_C, DOWN, Terminal
 
 MENU, END = "Select a test", "R = run again    M = menu    X = close"
 
@@ -100,6 +100,24 @@ for columns, lines in ((150, 45), (115, 40), (90, 30), (213, 35), (213, 52)):
 t.press(CTRL_C, "Stopped")
 t.press("x")
 equal("resize during a test, then Ctrl+C: closes", t.closed() is not None and "Traceback" not in t.scrollback(), True)
+
+HOME, END_KEY, PAGE_DOWN = b"\x1b[H", b"\x1b[F", b"\x1b[6~"
+t = Terminal(120, 30, transfer_seconds=6)          # start in a small window, and scroll during a test
+t.wait(MENU)
+t.press("1")
+check("small window: boxes during a test", t.wait("Download: ", 30) and t.on_second and "─ Speed, Mbps ─" in t.text(), t.text())
+t.press(HOME)
+check("scroll: Home shows the logo", "REV 6:5" in t.text() and "Lines 1-" in t.text(), t.text())
+t.press(DOWN * 3)
+check("scroll: Down moves one line for each key", "Lines 4-" in t.text(), t.text())
+t.press(PAGE_DOWN * 5)
+check("scroll: PgDn shows the last box", "Lines 4-" not in t.text() and "─ Speed, Mbps ─" not in t.text(), t.text())
+equal("scroll: all boxes are complete", t.broken(), [])
+t.press(END_KEY)
+check("scroll: End shows the current test", "─ Speed, Mbps ─" in t.text() and "Download: " in t.text(), t.text())
+t.press(CTRL_C, "Stopped")
+t.press("x")
+equal("scroll, then Ctrl+C: closes", t.closed() is not None and "Traceback" not in t.scrollback(), True)
 
 t = full_test(213, 35)
 check("low window: results use the normal screen, which can scroll", not t.on_second)

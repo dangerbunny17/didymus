@@ -33,6 +33,7 @@ Test data stays in memory and is discarded. It is not written to a drive.
 At the end: R = run again, M = menu, X = close. With --no-wait there is no menu and
 no wait at the end (for scripts).
 """
+import _thread
 import argparse
 import atexit
 import http.client
@@ -59,7 +60,7 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
 
-VERSION = "3.7"
+VERSION = "3.8"
 
 # ---------------------------------------------------------------- settings
 # Fixed download servers. These are used if the private file contains
@@ -334,13 +335,42 @@ def clip(text, width):
     return out
 
 
+SCROLL_KEYS = {"H": "up", "P": "down", "I": "page up", "Q": "page down", "G": "home", "O": "end",      # Windows
+               "[A": "up", "OA": "up", "[B": "down", "OB": "down", "[5~": "page up", "[6~": "page down",
+               "[H": "home", "OH": "home", "[1~": "home", "[F": "end", "OF": "end", "[4~": "end"}
+
+
+def scroll_keys():
+    """Return the scroll keys pressed during a test. Waits 0.05 s at most. Terminals
+    send the mouse wheel as arrow keys while the second screen is on."""
+    if SYSTEM == "Windows":
+        import msvcrt
+        time.sleep(0.03)
+        found = []
+        while msvcrt.kbhit():
+            key = msvcrt.getwch()
+            if key == "\x03":
+                _thread.interrupt_main()
+            elif key in "\x00\xe0":
+                found.append(SCROLL_KEYS.get(msvcrt.getwch(), ""))
+        return [name for name in found if name]
+    if not select.select([sys.stdin], [], [], 0.05)[0]:
+        return []
+    data = os.read(sys.stdin.fileno(), 1024)
+    if not data:
+        raise EOFError
+    codes = re.findall(r"\x1b([\[O](?:[A-Z]|[0-9]+~))", data.decode("utf-8", "replace"))
+    return [SCROLL_KEYS[code] for code in codes if code in SCROLL_KEYS]
+
+
 class Dashboard:
-    """In a wide window, show all results on one screen, in boxes on a grid."""
+    """Show all results in boxes on a grid. If the window is too small, the view scrolls."""
     # Panels are found by the first word of their title. Panels together in one
     # group are above each other. The averages are in the box beside the logo.
     ROWS = ((("Speed",), ("Ping", "Call"), ("Network",)),
             (("Path",), ("World",), ("Tamper",)))
     BOX, WIDTH = 54, 164           # one box, and three boxes with spaces between
+    SMALLEST = (65, 15)            # in a smaller window, the results are a plain list
 
     def __init__(self):
         self.on, self.shown, self.run, self.plan, self.margin = False, False, {}, (), 0
@@ -351,36 +381,89 @@ class Dashboard:
         self.drawn = 0             # width of the results on the screen
         self.lock = threading.RLock()                  # only one thread draws at a time
         self.done, self.watcher = threading.Event(), None
+        self.top, self.follow = 0, True                # first line in view; follow the current test
+        self.keys, self.saved = False, None            # keys can scroll; terminal mode before the test
 
     def start(self, run, titles):
         """Titles: the panels that this run will fill, in any order."""
         size = shutil.get_terminal_size((80, 20))
-        self.on = sys.stdout.isatty() and size.columns >= self.WIDTH + 2 and size.lines >= 30
+        self.on = sys.stdout.isatty() and size.columns >= self.SMALLEST[0] and size.lines >= self.SMALLEST[1]
         self.run, self.panels = run, {}
         self.speeds, self.expected = {"down": [], "up": []}, {"down": 1, "up": 1}
         self.plan = {title.split()[0].strip(","): title for title in titles}
         if self.on:
             second_screen(True)
-            self.status = ""
+            self.status, self.top, self.follow = "", 0, True
             self.draw()
             self.done.clear()
+            self.start_keys()
             self.watcher = threading.Thread(target=self.watch, args=(size,), daemon=True)
             self.watcher.start()
 
+    def start_keys(self):
+        """Let single keys arrive without Enter. Ctrl+C still stops the test."""
+        self.keys = bool(sys.stdin and sys.stdin.isatty())
+        if self.keys and SYSTEM != "Windows":
+            import termios
+            import tty
+            terminal = sys.stdin.fileno()
+            self.keys = os.tcgetpgrp(terminal) == os.getpgrp()      # not when started with &
+            if self.keys:
+                self.saved = termios.tcgetattr(terminal)
+                tty.setcbreak(terminal, termios.TCSADRAIN)
+
     def watch(self, size):
-        """Draw again when the size of the window changes, also while a test waits."""
-        changed = False
-        while not self.done.wait(0.1):
+        """Scroll, and draw again when the size of the window changes, also while a test waits."""
+        changed = None             # time of the last change
+        while not self.done.is_set():
+            pressed = []
+            if self.keys:
+                try:
+                    pressed = scroll_keys()
+                except (EOFError, OSError):            # the terminal closed
+                    self.keys = False
+            else:
+                self.done.wait(0.05)
             before, size = size, shutil.get_terminal_size((80, 20))
-            if size != before or changed:              # one more time after the last change
+            if size != before:
+                changed = time.monotonic()
+            settled = changed is not None and time.monotonic() - changed > 0.2
+            if pressed:
+                self.scroll(pressed)
+            elif size != before or settled:            # one more time after the last change
                 self.draw()
-            changed = size != before
+            if settled:
+                changed = None
+
+    def scroll(self, pressed):
+        with self.lock:
+            page = max(1, self.view()[0] - 2)
+            for name in pressed:
+                self.follow = name == "end"
+                if name == "home":
+                    self.top = 0
+                else:
+                    self.top += {"up": -1, "down": 1, "page up": -page, "page down": page}.get(name, 0)
+                self.top = max(0, min(self.top, self.view()[1]))
+            self.draw()
+
+    def view(self):
+        """Return (lines in view, highest value of top)."""
+        room, height = shutil.get_terminal_size((80, 20)).lines - 2, len(self.lines())
+        return (room, 0) if height <= room else (room - 1, height - room + 1)
 
     def stop_watching(self):
         self.done.set()
         if self.watcher:
             self.watcher.join()
             self.watcher = None
+        if self.saved:
+            import termios
+            try:
+                termios.tcsetattr(sys.stdin.fileno(), termios.TCSADRAIN, self.saved)
+            except (termios.error, OSError):           # the terminal closed
+                pass
+            self.saved = None
 
     def add(self, title):
         with self.lock:
@@ -455,15 +538,15 @@ class Dashboard:
         columns = shutil.get_terminal_size((80, 20)).columns
         return 3 if columns >= 166 else 2 if columns >= 111 else 1
 
-    def compose(self, names, logo=True):
-        """Return (lines, width) for the current size of the window. Names: the panels to show."""
+    def compose(self):
+        """Return (lines, width) for the current size of the window."""
         count = self.columns()
         if count < 3:
-            return self.compose_narrow(count, names, logo)
+            return self.compose_narrow(count)
         frame = framed_banner()
         lines = [f"{left} {right}" for left, right in zip(frame, self.results(len(frame), self.WIDTH - 101))]
         for groups in self.ROWS:
-            groups = [[n for n in group if n in names] for group in groups]
+            groups = [[n for n in group if n in self.plan] for group in groups]
             groups = [group for group in groups if group]
             if not groups:
                 continue
@@ -476,40 +559,49 @@ class Dashboard:
             lines += [" ".join(parts) for parts in zip(*columns)]
         return lines, self.WIDTH
 
-    def compose_narrow(self, count, names, logo):
-        """One or two columns of boxes, for a window that became smaller."""
+    def compose_narrow(self, count):
+        """One or two columns of boxes."""
         width = 109 if count == 2 else 63
-        lines = framed_banner(width) if logo else [paint(f"THIRD SEAL v{VERSION}", BOLD)]
-        lines += self.results(11, width)
+        lines = framed_banner(width) + self.results(11, width)
         stacks = [[] for _ in range(count)]
-        for name in [n for groups in self.ROWS for group in groups for n in group if n in names]:
+        for name in [n for groups in self.ROWS for group in groups for n in group if n in self.plan]:
             min(stacks, key=len).extend(self.panel(name, width=self.BOX if count == 2 else width))
         height = max(map(len, stacks))
         for stack in stacks:
             stack += [" " * self.BOX] * (height - len(stack))
         return lines + [" ".join(parts) for parts in zip(*stacks)], width
 
-    def lines(self, room=None):
-        """All results. With room (a number of lines), leave out boxes until the rest fits:
-        first the tests that did not start, then the oldest results."""
-        names = list(self.plan)
-        lines, width = self.compose(names)
-        if room and len(lines) > room:
-            lines, width = self.compose(names, logo=False)
-            hide = [n for n in reversed(names) if n not in self.panels] + list(self.panels)[:-1]
-            while len(lines) > room and hide:
-                names.remove(hide.pop(0))
-                lines, width = self.compose(names, logo=False)
+    def lines(self):
+        lines, width = self.compose()
         columns = shutil.get_terminal_size((80, 20)).columns
         self.margin = max(1, (columns - width) // 2)
         return [" " * self.margin + clip(text, columns - self.margin - 1) for text in lines]
 
+    def find_current(self, lines, room):
+        """Move the view if the box of the current test is not completely in it."""
+        if not self.panels:
+            return
+        name = list(self.panels)[-1]
+        title = f" {paint(self.panels[name][0], f'1;{GOLD}')} "
+        start = next((number for number, text in enumerate(lines) if title in text), 0)
+        end = start + len(self.panel(name, width=self.BOX if self.columns() > 1 else 63))
+        if start < self.top or end > self.top + room:
+            self.top = max(0, end - room)
+
     def draw(self):
-        """Draw during a test. The box of the current test is always shown."""
+        """Draw during a test. If the results are too high, show a part and how to scroll."""
         with self.lock:
-            room = shutil.get_terminal_size((80, 20)).lines - 2
-            lines = self.lines(room)[:room]
-            sys.stdout.write("\033[H" + "".join(text + "\033[K\n" for text in lines) + "\033[J")
+            lines, (room, last) = self.lines(), self.view()
+            if self.follow:
+                self.find_current(lines, room)
+            self.top = max(0, min(self.top, last))
+            shown = lines[self.top:self.top + room]
+            if last:
+                width = shutil.get_terminal_size((80, 20)).columns - self.margin - 1
+                text = (f"Lines {self.top + 1}-{self.top + room} of {len(lines)}   "
+                        "Up, Down, PgUp, PgDn: scroll   End: current test")
+                shown.append(" " * self.margin + paint(text[:width], GRAY))
+            sys.stdout.write("\033[H" + "".join(text + "\033[K\n" for text in shown) + "\033[J")
             self.write_status()
 
     def write_status(self):
