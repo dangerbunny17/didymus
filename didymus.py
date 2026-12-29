@@ -61,9 +61,10 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
 
-VERSION = "4.8"
+VERSION = "4.9"
 # What each version changed, newest first. The update screen of older copies shows this.
 CHANGES = {
+    "4.9": "The logo is now blue and purple like your speeds, with smoother edges. Box titles are light gray.",
     "4.8": "Every box now shows what it is waiting for and counts the seconds, so you can see that it is running.",
     "4.7": "Fixes a gap in the safer updating from 4.6, on Windows.",
     "4.6": "Messages above the menu no longer disappear in a small window. Updating is safer too.",
@@ -195,8 +196,8 @@ SYSTEM = platform.system()
 # ---------------------------------------------------------------- output
 COLOR = sys.stdout.isatty() and "NO_COLOR" not in os.environ
 FULL_COLOR = SYSTEM == "Windows" or os.environ.get("COLORTERM") in ("truecolor", "24bit")
-ACCENT = "38;5;180"            # titles
-FRAME = "38;2;138;122;106" if FULL_COLOR else "38;5;101"      # the frame of the logo
+ACCENT = "38;5;252"            # titles
+FRAME = "38;2;107;114;128" if FULL_COLOR else "38;5;243"      # the frame of the logo
 DOWN, UP, GRAY, BOLD = "38;5;80", "38;5;176", "90", "1"
 VERDICTS = {"good": "38;5;114", "fair": "38;5;215", "bad": "38;5;203"}   # green, orange, red
 ERROR_MARK = "no answer: "
@@ -250,26 +251,27 @@ def tint(text):
     return scale + mark + paint(columns, DOWN) if mark else text
 
 
-# Saint Thomas's square and spear. One letter = one dot, 2 dots per character.
+# Saint Thomas's square and spear. One letter = one dot, 2 by 2 dots per character.
 LOGO = """
-.........HH.........
-.........LL.........
-........HLLH........
-........HLLH........
-.......HHHHHH.......
-.........SS.........
-........EEEE........
-.......EEAAEE.......
-......EEAAAAEE......
-.....EEAASSAAEE.....
-....EEAA.SS.AAEE....
-...EEAT..SS..TAEE...
-..EEAA...SS...AAEE..
-...AA....SS....AA...
+...................HH...................
+..................HHHH..................
+.................HHLLHH.................
+................HHLLLLHH................
+...............HHHHHHHHHH...............
+..................SSSS..................
+.................EEEEEE.................
+...............EEEEAAEEEE...............
+.............EEEEAAAAAAEEEE.............
+...........EEEEAAASSSSAAAEEEE...........
+.........EEEEAAAA.SSSS.AAAAEEEE.........
+.......EEEEAAAA...SSSS...AAAAEEEE.......
+.....EEEEAAAA.....SSSS.....AAAAEEEE.....
+......AAAAA.......SSSS.......AAAAA......
 """.split()
-LOGO_COLORS = {"H": ("2;201;209;217", "5;252"), "L": ("2;255;255;255", "5;231"), "S": ("2;141;152;165", "5;246"),
-               "E": ("2;217;160;102", "5;179"), "A": ("2;154;90;52", "5;130"), "T": ("2;59;31;16", "5;235")}
+LOGO_COLORS = {"H": ("2;198;120;221", "5;176"), "L": ("2;236;196;247", "5;225"), "S": ("2;154;95;176", "5;97"),
+               "E": ("2;127;220;236", "5;116"), "A": ("2;47;157;179", "5;37")}
 LOGO_COLORS = {letter: colors[0 if FULL_COLOR else 1] for letter, colors in LOGO_COLORS.items()}
+QUARTERS = " \u2598\u259d\u2580\u2596\u258c\u259e\u259b\u2597\u259a\u2590\u259c\u2584\u2599\u259f\u2588"
 
 TITLE = r'''
 ██████  ██ ██████  ██    ██ ███    ███ ██    ██ ███████
@@ -284,19 +286,19 @@ VERSE = "\"Unless I see the nail marks... I will not believe.\""
 
 
 def logo():
-    """The logo as 7 lines of 20 columns."""
+    """The logo as 7 lines of 20 columns. One character can show two colors."""
     lines = []
     for upper, lower in zip(LOGO[::2], LOGO[1::2]):
         text = ""
-        for up, low in zip(upper, lower):
-            if up == low == ".":
+        for x in range(0, len(upper), 2):
+            dots = upper[x:x + 2] + lower[x:x + 2]
+            front, *back = sorted(set(dots) - {"."}) or "."
+            if front == ".":
                 text += " "
-            elif low == "." or up == ".":
-                text += paint("\u2584" if up == "." else "\u2580", f"38;{LOGO_COLORS[low if up == '.' else up]}")
-            elif up == low or not COLOR:
-                text += paint("\u2588", f"38;{LOGO_COLORS[up]}")
-            else:
-                text += paint("\u2580", f"38;{LOGO_COLORS[up]};48;{LOGO_COLORS[low]}")
+                continue
+            color = f"38;{LOGO_COLORS[front]}" + (f";48;{LOGO_COLORS[back[0]]}" if back else "")
+            text += paint(QUARTERS[sum(1 << i for i, dot in enumerate(dots) if dot == front or not COLOR and dot != ".")],
+                          color)
         lines.append(text)
     return lines
 
@@ -2291,7 +2293,7 @@ MENU = [
     ("3", "Network check", "15 s", "Adapter, Wi-Fi, DNS, clock and ping", ["--health"]),
     ("4", "Speed test", "80 s", "Download, upload and delay under load", ["--speed"]),
     ("5", "Live ping", "no limit", "Draws a graph and logs every drop", ["--live"]),
-    ("6", "Throttle hunter", "90 s", "Checks if a long download gets slower. Uses a lot of data", ["--throttle"]),
+    ("6", "Throttle hunter", "90 s", "Checks if a long download gets slower. Uses lots of data", ["--throttle"]),
     ("7", "Path", "15 s", "Shows every hop to an address and who owns it", ["--path"]),
     ("8", "World ping", "10 s", "Delay to 11 cities", ["--world"]),
     ("9", "Tamper check", "5 s", "Checks if something is changing your DNS or web traffic", ["--tamper"]),

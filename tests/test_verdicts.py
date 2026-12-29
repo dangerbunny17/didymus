@@ -81,4 +81,10 @@ p.verdict = real_verdict
 _, text = output(p.verdict, "good", "word " * 30)
 check("a long verdict is split in lines", len(text.splitlines()) > 2 and max(map(len, text.splitlines())) <= 52, text)
 equal("a long verdict has one dot", text.count("\u25cf"), 1)
+
+# A character can show two colors, or one color and nothing.
+cells = [set(up[x:x + 2] + low[x:x + 2]) for up, low in zip(p.LOGO[::2], p.LOGO[1::2]) for x in range(0, len(up), 2)]
+check("logo: at most two colors in a character", all(len(cell) <= 2 for cell in cells))
+for p.COLOR in (True, False):
+    equal(f"logo: size, color {p.COLOR}", [p.visible(text) for text in p.logo()], [20] * 7)
 finish()

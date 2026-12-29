@@ -1,47 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Didymus: a carpenter's square and a spear">
   <rect width="512" height="512" rx="72" fill="#0c0c0e"/>
-  <g shape-rendering="crispEdges">
-  <path fill="#c9d1d9" d="M238 130h36v18h-36z"/>
-  <path fill="#ffffff" d="M238 148h36v18h-36z"/>
-  <path fill="#c9d1d9" d="M220 166h18v18h-18z"/>
-  <path fill="#ffffff" d="M238 166h36v18h-36z"/>
-  <path fill="#c9d1d9" d="M274 166h18v18h-18z"/>
-  <path fill="#c9d1d9" d="M220 184h18v18h-18z"/>
-  <path fill="#ffffff" d="M238 184h36v18h-36z"/>
-  <path fill="#c9d1d9" d="M274 184h18v18h-18z"/>
-  <path fill="#c9d1d9" d="M202 202h108v18h-108z"/>
-  <path fill="#8d98a5" d="M238 220h36v18h-36z"/>
-  <path fill="#d9a066" d="M220 238h72v18h-72z"/>
-  <path fill="#d9a066" d="M202 256h36v18h-36z"/>
-  <path fill="#9a5a34" d="M238 256h36v18h-36z"/>
-  <path fill="#d9a066" d="M274 256h36v18h-36z"/>
-  <path fill="#d9a066" d="M184 274h36v18h-36z"/>
-  <path fill="#9a5a34" d="M220 274h72v18h-72z"/>
-  <path fill="#d9a066" d="M292 274h36v18h-36z"/>
-  <path fill="#d9a066" d="M166 292h36v18h-36z"/>
-  <path fill="#9a5a34" d="M202 292h36v18h-36z"/>
-  <path fill="#8d98a5" d="M238 292h36v18h-36z"/>
-  <path fill="#9a5a34" d="M274 292h36v18h-36z"/>
-  <path fill="#d9a066" d="M310 292h36v18h-36z"/>
-  <path fill="#d9a066" d="M148 310h36v18h-36z"/>
-  <path fill="#9a5a34" d="M184 310h36v18h-36z"/>
-  <path fill="#8d98a5" d="M238 310h36v18h-36z"/>
-  <path fill="#9a5a34" d="M292 310h36v18h-36z"/>
-  <path fill="#d9a066" d="M328 310h36v18h-36z"/>
-  <path fill="#d9a066" d="M130 328h36v18h-36z"/>
-  <path fill="#9a5a34" d="M166 328h18v18h-18z"/>
-  <path fill="#3b1f10" d="M184 328h18v18h-18z"/>
-  <path fill="#8d98a5" d="M238 328h36v18h-36z"/>
-  <path fill="#3b1f10" d="M310 328h18v18h-18z"/>
-  <path fill="#9a5a34" d="M328 328h18v18h-18z"/>
-  <path fill="#d9a066" d="M346 328h36v18h-36z"/>
-  <path fill="#d9a066" d="M112 346h36v18h-36z"/>
-  <path fill="#9a5a34" d="M148 346h36v18h-36z"/>
-  <path fill="#8d98a5" d="M238 346h36v18h-36z"/>
-  <path fill="#9a5a34" d="M328 346h36v18h-36z"/>
-  <path fill="#d9a066" d="M364 346h36v18h-36z"/>
-  <path fill="#9a5a34" d="M130 364h36v18h-36z"/>
-  <path fill="#8d98a5" d="M238 364h36v18h-36z"/>
-  <path fill="#9a5a34" d="M346 364h36v18h-36z"/>
-  </g>
+  <path fill="#2f9db3" d="M256 218 400 362l-42 42L256 302 154 404l-42-42z"/>
+  <path fill="#7fdcec" d="M256 218 400 362l-14 14L256 246 126 376l-14-14z"/>
+  <path stroke="#0c323a" stroke-width="9" d="m291 337 18-18m9 45 11-11m16 38 18-18M221 337l-18-18m-9 45-11-11m-16 38-18-18"/>
+  <path fill="#9a5fb0" d="M240 190h32v44l-16-16-16 16zM240 290l16-16 16 16v132h-32z"/>
+  <path fill="#c678dd" d="M256 74l56 122H200z"/>
+  <path fill="#ecc4f7" d="M256 104l22 78h-44z"/>
 </svg>
