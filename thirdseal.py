@@ -34,6 +34,7 @@ At the end: R = run again, M = menu, X = close. With --no-wait there is no menu 
 no wait at the end (for scripts).
 """
 import argparse
+import atexit
 import http.client
 import ipaddress
 import json
@@ -58,7 +59,7 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
 
-VERSION = "3.6"
+VERSION = "3.7"
 
 # ---------------------------------------------------------------- settings
 # Fixed download servers. These are used if the private file contains
@@ -279,9 +280,11 @@ def framed_banner():
             + [paint("\u255a" + end + "\u255d", GOLD)])
 
 
-def banner():
+def banner(short=False):
     size = shutil.get_terminal_size((80, 20))
-    if size.columns >= 104:
+    if short:
+        lines = [f"  THIRD SEAL v{VERSION}"]
+    elif size.columns >= 104:
         lines = ["  " + text for text in framed_banner()]
     elif size.columns >= 60:       # scales above the title, if there is space
         lines = [" " * 11 + paint(text, GOLD) for text in SCALES] if size.lines >= 40 else []
@@ -291,10 +294,41 @@ def banner():
     print("\n" + "\n".join(text.rstrip() for text in lines) + "\n")
 
 
+_second_screen = False
+
+
+def second_screen(on):
+    """Terminals have a second screen that keeps no scroll history. The menu and the
+    dashboard use it, so nothing of them stays in the window after they close."""
+    global _second_screen
+    if on != _second_screen and sys.stdout.isatty():
+        _second_screen = on
+        sys.stdout.write("\033[?1049h\033[H\033[J" if on else "\033[?1049l")
+        sys.stdout.flush()
+
+
+atexit.register(second_screen, False)
+
+
 def clear_screen():
-    """Start on an empty screen. The old text moves up into the scroll history."""
+    """Start on an empty screen. Old results move up into the scroll history."""
     if sys.stdout.isatty():
-        sys.stdout.write("\n" * shutil.get_terminal_size((80, 20)).lines + "\033[H\033[J")
+        lines = 0 if _second_screen else shutil.get_terminal_size((80, 20)).lines
+        sys.stdout.write("\n" * lines + "\033[H\033[J")
+
+
+def clip(text, width):
+    """Cut a text to a number of columns. Color codes do not count."""
+    if visible(text) <= width:
+        return text
+    out = ""
+    for part in re.split(r"(\033\[[0-9;]*m)", text):
+        if part.startswith("\033"):
+            out += part
+        else:
+            out += part[:width]
+            width -= len(part[:width])
+    return out
 
 
 class Dashboard:
@@ -306,7 +340,7 @@ class Dashboard:
     BOX, WIDTH = 54, 164           # one box, and three boxes with spaces between
 
     def __init__(self):
-        self.on, self.run, self.plan, self.margin = False, {}, (), 0
+        self.on, self.shown, self.run, self.plan, self.margin = False, False, {}, (), 0
         self.panels = {}
         self.speeds = {}           # all speed samples, for the two graphs
         self.expected = {}
@@ -319,7 +353,7 @@ class Dashboard:
         self.speeds, self.expected = {"down": [], "up": []}, {"down": 1, "up": 1}
         self.plan = {title.split()[0].strip(","): title for title in titles}
         if self.on:
-            clear_screen()
+            second_screen(True)
             self.draw()
 
     def add(self, title):
@@ -365,12 +399,12 @@ class Dashboard:
         lines = graph([statistics.mean(g) for g in groups if g], 2, "")
         return [text.partition("|")[2] for text in lines[:2]]
 
-    def results(self, height):
+    def results(self, height, width):
         def text(value):
             return "-" if value is None else f"{value:.1f}"
 
         down, up, ping_ms, jitter, loss = averages(self.run)
-        half = (self.WIDTH - 101 - 4) // 2
+        half = (width - 5) // 2
         columns = []
         for name, key, value, color in (("Download", "down", down, DOWN), ("Upload", "up", up, UP)):
             columns.append([f"{name}, Mbps"] + [paint(t, color) for t in large(text(value))]
@@ -385,11 +419,21 @@ class Dashboard:
                   "Ping       " + numbers((("average", ping_ms, ""), ("jitter", jitter, ""), ("loss", loss, " %"))),
                   "Delay, ms  " + numbers((("idle", speed.get("idle_ms"), ""), ("down", speed.get("down_ms"), ""),
                                            ("up", speed.get("up_ms"), "")))]
-        return self.box("Average", lines, self.WIDTH - 101, height)
+        return self.box("Average", lines, width, height)
+
+    @staticmethod
+    def columns():
+        """How many boxes fit beside each other in the window."""
+        columns = shutil.get_terminal_size((80, 20)).columns
+        return 3 if columns >= 166 else 2 if columns >= 111 else 1
 
     def compose(self):
+        """Return (lines, width) for the current size of the window."""
+        count = self.columns()
+        if count < 3:
+            return self.compose_narrow(count)
         frame = framed_banner()
-        lines = [f"{left} {right}" for left, right in zip(frame, self.results(len(frame)))]
+        lines = [f"{left} {right}" for left, right in zip(frame, self.results(len(frame), self.WIDTH - 101))]
         for groups in self.ROWS:
             groups = [[n for n in names if n in self.plan] for names in groups]
             groups = [names for names in groups if names]
@@ -401,23 +445,56 @@ class Dashboard:
                 stack = [text for n in names[:-1] for text in self.panel(n)]
                 columns.append(stack + self.panel(names[-1], height - len(stack)))
             lines += [" ".join(parts) for parts in zip(*columns)]
-        return lines
+        return lines, self.WIDTH
 
-    def draw(self, final=False):
-        lines = self.compose()
-        size = shutil.get_terminal_size((80, 20))
-        self.margin = max(1, (size.columns - self.WIDTH) // 2)
-        room = size.lines - 2
-        if not final:
-            lines = lines[:room]
-        clear = "\033[H\033[J" if len(lines) > room else "\033[H"
-        sys.stdout.write(clear + "".join(" " * self.margin + text + "\033[K\n" for text in lines) + "\033[J")
+    def compose_narrow(self, count):
+        """One or two columns of boxes, for a window that became smaller."""
+        width = 109 if count == 2 else 63
+        wide = shutil.get_terminal_size((80, 20)).columns >= 102
+        lines = framed_banner() if wide else [paint(f"THIRD SEAL v{VERSION}", BOLD)]
+        lines += self.results(11, width)
+        stacks = [[] for _ in range(count)]
+        for name in [n for groups in self.ROWS for names in groups for n in names if n in self.plan]:
+            min(stacks, key=len).extend(self.panel(name))
+        height = max(map(len, stacks))
+        for stack in stacks:
+            stack += [" " * self.BOX] * (height - len(stack))
+        return lines + [" ".join(parts) for parts in zip(*stacks)], width
+
+    def lines(self):
+        lines, width = self.compose()
+        columns = shutil.get_terminal_size((80, 20)).columns
+        self.margin = max(1, (columns - width) // 2) if width > 63 else 1
+        return [" " * self.margin + clip(text, columns - self.margin - 1) for text in lines]
+
+    def draw(self):
+        """Draw during a test. If the window is too low, the last lines are not shown."""
+        lines = self.lines()[:shutil.get_terminal_size((80, 20)).lines - 2]
+        sys.stdout.write("\033[H" + "".join(text + "\033[K\n" for text in lines) + "\033[J")
+        sys.stdout.flush()
+
+    def show(self):
+        """Show the results. If they are too high for the window, use the normal screen,
+        because it can scroll."""
+        lines = self.lines()
+        second_screen(len(lines) + 3 <= shutil.get_terminal_size((80, 20)).lines)
+        clear_screen()
+        sys.stdout.write("\n".join(lines) + "\n")
         sys.stdout.flush()
 
     def finish(self):
         if self.on:
-            self.draw(final=True)
-            self.on = False
+            self.on, self.shown = False, True
+            self.show()
+
+    def close(self, keep):
+        """Leave the results. With keep, they stay in the terminal."""
+        if self.shown and _second_screen:
+            second_screen(False)
+            if keep:
+                print("\n".join(self.lines()))
+        second_screen(False)
+        self.shown, self.margin = False, 0
 
 
 BOARD = Dashboard()
@@ -1946,14 +2023,32 @@ def section(test, *values):
         return None
 
 
-def read_key(flush=True):
+def read_key(flush=True, watch=False):
     """Wait for one key, without Enter. Arrow keys give "up" and "down".
 
-    With flush, ignore keys pressed before this moment (during a test)."""
+    With flush, ignore keys pressed before this moment (during a test).
+    With watch, return "resize" if the size of the window changes."""
+    size = shutil.get_terminal_size((80, 20))
+
+    def resized():
+        """True after a change, when the size is stable again."""
+        now = shutil.get_terminal_size((80, 20))
+        if now == size:
+            return False
+        while True:
+            time.sleep(0.25)
+            before, now = now, shutil.get_terminal_size((80, 20))
+            if now == before:
+                return now != size
+
     if SYSTEM == "Windows":
         import msvcrt
         while flush and msvcrt.kbhit():
             msvcrt.getwch()
+        while watch and not msvcrt.kbhit():
+            time.sleep(0.03)
+            if resized():
+                return "resize"
         key = msvcrt.getwch()
         if key in "\x00\xe0":       # arrow and function keys send two codes
             return {"H": "up", "P": "down"}.get(msvcrt.getwch(), "")
@@ -1968,6 +2063,9 @@ def read_key(flush=True):
         tty.setcbreak(terminal, termios.TCSADRAIN)   # keep fast key presses
         if flush:
             termios.tcflush(terminal, termios.TCIFLUSH)
+        while watch and not select.select([terminal], [], [], 0.1)[0]:
+            if resized():
+                return "resize"
         key = os.read(terminal, 1)
         if key == b"\x1b" and select.select([terminal], [], [], 0.05)[0]:
             key += os.read(terminal, 2)
@@ -2001,20 +2099,30 @@ def interactive():
     return bool("--no-wait" not in sys.argv and sys.stdin and sys.stdin.isatty() and sys.stdout.isatty())
 
 
-def choose(title, items, selected=0, breaks=()):
+def choose(title, items, selected=0, breaks=(), note=""):
     """Show a menu. Items: (key, name, note, text, ...). Return the number selected.
     Breaks: the numbers of the items that have a divider above them."""
-    heading(title)
-    print("  Arrow keys and Enter, or press the key\n")
-    first = True
+    first, draw = True, True
     while True:
-        width = shutil.get_terminal_size((80, 20)).columns - 3
-        if not first:
-            sys.stdout.write(f"\033[{len(items) + len(breaks)}A")
-        for number, (key, name, note, text, *_) in enumerate(items):
+        size = shutil.get_terminal_size((80, 20))
+        width = size.columns - 3
+        room = size.lines - len(items) - 4 - 2 * bool(note)
+        dividers = breaks if room >= 17 else ()          # a low window has no dividers
+        if draw:
+            second_screen(True)
+            clear_screen()
+            banner(short=room < 13)
+            if note:
+                print("  " + note[:width])
+            heading(title)
+            if room >= 17:
+                print("  Arrow keys and Enter, or press the key\n")
+        else:
+            sys.stdout.write(f"\033[{len(items) + len(dividers)}A")
+        for number, (key, name, extra, text, *_) in enumerate(items):
             mark = ">" if number == selected else " "
-            item = f"{mark} {key}   {name:<17}{note:<10}{text}"[:width].ljust(min(width, 90))
-            if number in breaks:
+            item = f"{mark} {key}   {name:<17}{extra:<10}{text}"[:width].ljust(min(width, 90))
+            if number in dividers:
                 print("  " + paint("\u2500" * min(width, 90), GRAY))
             if number == selected:
                 print("  " + paint(item, f"7;{GOLD}"))
@@ -2022,8 +2130,8 @@ def choose(title, items, selected=0, breaks=()):
                 print("  " + item[:2] + paint(item[2:3], f"1;{GOLD}") + item[3:23]
                       + paint(item[23:33], GRAY) + item[33:])
         sys.stdout.flush()
-        pressed = read_key(flush=first)
-        first = False
+        pressed = read_key(flush=first, watch=True)
+        first, draw = False, pressed == "resize"
         if pressed in ("up", "down"):
             selected = (selected + (1 if pressed == "down" else -1)) % len(items)
         elif pressed == "enter":
@@ -2098,11 +2206,7 @@ def settings():
             ("8", "Check for updates", "", f"this is version {VERSION}"),
             ("X", "Back", "", ""),
         ]
-        clear_screen()
-        banner()
-        if note:
-            print("  " + note)
-        place = choose("Settings", items, place)
+        place = choose("Settings", items, place, note=note)
         note = ""
         key = items[place][0]
         if key == "X":
@@ -2161,11 +2265,27 @@ def ask_path():
 def next_step():
     """Keep the window open, also after an error. Return r, m or x."""
     if not interactive():
+        BOARD.close(keep=True)
         return "x"
-    print("\n" + " " * max(2, BOARD.margin) + "R = run again    M = menu    X = close", flush=True)
+
+    def ask():
+        print("\n" + " " * max(2, BOARD.margin) + "R = run again    M = menu    X = close", flush=True)
+
+    ask()
+    shape, first = (BOARD.columns(), _second_screen), True
     while True:
-        key = read_key()
+        key = read_key(flush=first, watch=True)
+        first = False
+        if key == "resize" and BOARD.shown:
+            # On the normal screen, draw again only if the layout changes.
+            lines = len(BOARD.lines()) + 3
+            fits = lines <= shutil.get_terminal_size((80, 20)).lines
+            if fits or (BOARD.columns(), fits) != shape:
+                BOARD.show()
+                ask()
+                shape = (BOARD.columns(), fits)
         if key in ("r", "m", "x"):
+            BOARD.close(keep=key == "x")
             print()
             return key
 
@@ -2181,34 +2301,36 @@ def start():
     code = place = 0
     while step != "x":
         if step == "m":
-            clear_screen()
-            banner()
             place = choose("Select a test", MENU, place, (4, 10))
             arguments = MENU[place][-1]
             if arguments is None:
+                second_screen(False)
                 break
             if arguments == ["--settings"]:
                 settings()
                 continue
             if arguments == ["--path"]:
                 arguments = ask_path()
+            second_screen(False)       # the menu goes away
         code = 1
         try:
             code = main(again, arguments)
         except KeyboardInterrupt:
+            BOARD.close(keep=True)
             clear_live()
             print("\nStopped.")
             code = 130
         except SystemExit as stop:
+            BOARD.close(keep=True)
             if isinstance(stop.code, str):
                 print(stop.code)
             else:
                 code = stop.code
         except Exception:
+            BOARD.close(keep=True)
             traceback.print_exc()
         again = True
         step = next_step()
-        BOARD.margin = 0
     return code
 
 

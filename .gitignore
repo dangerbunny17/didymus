@@ -1,0 +1,6 @@
+# Private settings
+thirdseal_private.json
+
+# Python
+__pycache__/
+*.pyc
