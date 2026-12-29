@@ -33,7 +33,8 @@ threading.Thread(target=server.serve_forever, daemon=True).start()
 p.UPDATE_URL = f"http://127.0.0.1:{server.server_address[1]}/didymus.py"
 source = Path(p.__file__).read_bytes()
 p_folder = Path(p.__file__).resolve().parent
-major, minor = map(int, p.VERSION.split(".")[:2])
+major, minor, fix = map(int, p.VERSION.split("."))
+CURRENT = p.VERSION
 
 
 def answer(version):
@@ -55,23 +56,21 @@ def not_newer(version):
 
 page["body"] = source
 equal("the file as it is", p.check_update(), f"No update. This is version {p.VERSION}, and GitHub has {p.VERSION}.")
-newer(f"{major}.{minor + 1}")
-newer(f"{major}.{minor}.1")
-newer(f"{major + 1}.0")
+newer(f"{major}.{minor}.{fix + 1}")
+newer(f"{major}.{minor + 1}.0")
+newer(f"{major + 1}.0.0")
 not_newer(p.VERSION)
-not_newer(f"{major - 1}.{minor + 5}")
-if minor:
-    not_newer(f"{major}.{minor - 1}")
-p.VERSION = f"{major}.9"           # compare as numbers: .10 comes after .9
-newer(f"{major}.10")
-p.VERSION = f"{major}.10"
-not_newer(f"{major}.9")
-
-p.VERSION = f"{major}.{minor}"
+not_newer(f"{major - 1}.{minor + 5}.0")
+not_newer(f"{major}.{minor}")      # versions before 5.0.1 had two parts
+p.VERSION = f"{major}.9.0"         # compare as numbers: .10 comes after .9
+newer(f"{major}.10.0")
+p.VERSION = f"{major}.10.0"
+not_newer(f"{major}.9.9")
+p.VERSION = CURRENT
 
 # ---- the changelog
 equal("CHANGES starts with this version", next(iter(p.CHANGES)), p.VERSION)
-NEXT = f"{major}.{minor + 1}"
+NEXT = f"{major}.{minor + 1}.0"
 new_file = re.sub(rb'(?m)^VERSION = "[^"]*"', b'VERSION = "%s"' % NEXT.encode(), source).replace(
     b"CHANGES = {", b'CHANGES = {\n    "%s": "Something \\x1b[31mnew",' % NEXT.encode(), 1)
 equal("only newer changes, without control characters", p.changes(new_file), [(NEXT, "Something [31mnew")])

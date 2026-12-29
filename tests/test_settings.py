@@ -78,7 +78,7 @@ equal("saved: no homelab", t.config().get("homelab"), "")
 # ---- the update question, before the menu
 os.environ["TEST_UPDATE"] = "1"
 t = Terminal()
-check("update: question and change", t.wait("Skip this version") and "99.0  A test change." in t.text(), t.text())
+check("update: question and change", t.wait("Skip this version") and "99.0     A test change." in t.text(), t.text())
 check("update: not now opens the menu", t.press("n", "Select a test"), t.text())
 t.press("x")
 equal("update: closes", t.closed(), 0)

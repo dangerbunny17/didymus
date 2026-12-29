@@ -62,9 +62,10 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
 
-VERSION = "5.0"
+VERSION = "5.0.1"            # big change . new feature . fix
 # What each version changed, newest first. The update screen of older copies shows this.
 CHANGES = {
+    "5.0.1": "Removed the Vultr server in New Jersey, because it was slow.",
     "5.0": "Much faster: the network check, path, world and tamper tests now do their work at the same time. "
            "DIDYMUS also looks for a new version every time you open the menu.",
     "4.9": "The logo is now blue and purple like your speeds, with smoother edges. Box titles are light gray.",
@@ -98,9 +99,10 @@ SERVER_GROUPS = [
         "ME": {"Fujairah": "fjr", "Istanbul": "ist", "Johannesburg": "jnb", "Lagos": "los", "Tel Aviv": "tlv"},
         "AS": {"Hong Kong": "hkg", "Kuala Lumpur": "kul", "Singapore": "sgp", "Tokyo": "tyo"},
         "OC": {"Auckland": "akl", "Melbourne": "mel", "Sydney": "syd"}}),
+    # Not New Jersey: 127 Mbps when servers near it gave 450 to 600.
     ("Vultr", "https://{}-ping.vultr.com/vultr.com.1000MB.bin", {
         "NA": {"Atlanta": "ga-us", "Chicago": "il-us", "Dallas": "tx-us", "Honolulu": "hon-hi-us",
-               "Los Angeles": "lax-ca-us", "Miami": "fl-us", "New Jersey": "nj-us", "Seattle": "wa-us",
+               "Los Angeles": "lax-ca-us", "Miami": "fl-us", "Seattle": "wa-us",
                "Silicon Valley": "sjo-ca-us", "Toronto": "tor-ca"},
         "LA": {"Mexico City": "mex-mx", "Santiago": "scl-cl", "Sao Paulo": "sao-br"},
         "EU": {"Amsterdam": "ams-nl", "Frankfurt": "fra-de", "London": "lon-gb", "Madrid": "mad-es",
@@ -2498,8 +2500,8 @@ def changes(source):
 
 
 def change_lines(source, width):
-    return [("" if i else version).ljust(6) + part for version, text in changes(source)
-            for i, part in enumerate(textwrap.wrap(text, max(20, width - 6)))]
+    return [("" if i else version).ljust(9) + part for version, text in changes(source)
+            for i, part in enumerate(textwrap.wrap(text, max(20, width - 9)))]
 
 
 def check_update():

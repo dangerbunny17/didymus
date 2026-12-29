@@ -53,6 +53,8 @@ Pick one with the arrow keys and Enter, or press its key.
 
 The full test fits on one screen if your window is at least 166 columns by 42 lines. If it's smaller, the view follows the test that's running, and you can scroll with the arrow keys, PgUp, PgDn or the mouse wheel. End takes you back to the current test. A really small window gets a plain list. If you don't want colors, set `NO_COLOR=1`.
 
+In the path test, a step that says "no reply" is usually fine. Some routers pass your traffic along but don't answer pings themselves.
+
 ## What the dots mean
 
 Some tests end with a green, orange or red dot. They only look at the run you just did, because a laptop moves between networks and old results would confuse things.
@@ -69,7 +71,7 @@ Take these as a strong hint. A busy network can look just like throttling, so ru
 
 ## How it picks servers
 
-It asks Cloudflare which country you're in, then times the servers in your part of the world and uses the two closest, from different companies if it can. Cloudflare's nearest site is always the third. There are about 100 servers on the list, in 61 cities, and if one is down the next closest takes over.
+It asks Cloudflare which country you're in, then times the servers in your part of the world and uses the two closest, from different companies if it can. Cloudflare's nearest site is always the third. There are about 100 servers on the list, in 60 cities, and if one is down the next closest takes over.
 
 It remembers the choice for 30 days, and looks again if you move or update. You can make it look again or lock the ones you have in Settings. DataPacket only gets picked if it's a lot closer than the rest, because it was slow when we measured it (24 Mbps on a 300 Mbps connection).
 
