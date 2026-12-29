@@ -1,5 +1,6 @@
 """The settings screen, and what it saves."""
 import http.server
+import os
 import threading
 
 from common import check, equal, finish, program as p
@@ -57,6 +58,8 @@ change("device: saved and checked", t, "2", [("Name, for example", "NAS"), ("Add
 change("seconds: 5", t, "6", [("Seconds for each", "5")], r"Seconds per test +5\b")
 change("connections: 99 is too many", t, "7", [("Connections at the same", "99")], rf"  Connections +{p.STREAMS}\b")
 change("servers: lock", t, "5", [], r"Lock servers +yes")
+change("updates: turn off", t, "9", [], r"Ask about updates +never")
+change("updates: turn on", t, "9", [], r"Ask about updates +once a day")
 check("update check", t.press("8", "Could not check for updates: no version"), t.text())
 leave(t)
 saved = t.config()
@@ -71,4 +74,21 @@ change("homelab: removed", t, "1", [("Address .Enter", "off")], "Homelab file re
 leave(t)
 equal("saved: no devices", t.config().get("devices"), {})
 equal("saved: no homelab", t.config().get("homelab"), "")
+
+# ---- the update question, before the menu
+os.environ["TEST_UPDATE"] = "1"
+t = Terminal()
+check("update: question and change", t.wait("Skip this version") and "99.0  A test change." in t.text(), t.text())
+check("update: not now opens the menu", t.press("n", "Select a test"), t.text())
+t.press("x")
+equal("update: closes", t.closed(), 0)
+t = Terminal(folder=t.folder)
+check("update: asked once a day", t.wait("Select a test") and "Skip this version" not in t.scrollback(), t.text())
+t.press("x")
+t.closed()
+t = Terminal(columns=60, lines=16)
+check("update: small window", t.wait("Skip this version") and "Update now" in t.text(), t.text())
+check("update: skip", t.press("s", "Skipped version 99.0"), t.text())
+t.press("x")
+equal("update: closes after skip", t.closed(), 0)
 finish()

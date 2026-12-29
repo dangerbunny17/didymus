@@ -1,6 +1,7 @@
 """A network that always gives the same kind of answers. No packet leaves this computer."""
 import ipaddress
 import itertools
+import os
 import random
 import re
 
@@ -11,8 +12,11 @@ WEB = "104.16.1.1"
 
 
 class Answer:
+    def __init__(self, body=b"success\n"):
+        self.body = body
+
     def read(self, *_):
-        return b"success\n"
+        return self.body
 
     def close(self):
         pass
@@ -39,6 +43,8 @@ def install(seconds_per_transfer=0.0):
     def open_url(url, *values, **names):
         if url.startswith("http://127.0.0.1:"):                 # a server inside the test
             return real_open(url, *values, **names)
+        if url == p.UPDATE_URL and "TEST_UPDATE" in os.environ:
+            return Answer(), Answer(b'VERSION = "99.0"\nCHANGES = {\n    "99.0": "A test change.",\n}\n')
         return Answer(), Answer()
 
     def transfer(self, seconds, label, start=""):

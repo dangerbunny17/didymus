@@ -127,7 +127,11 @@ If you want your settings to travel with the program, put a file named `didymus_
 
 ## Updates
 
-DIDYMUS never checks for updates by itself. You have to ask, in Settings > Check for updates or with `python didymus.py --update`, and all it does is tell you if there's a newer version. To get it, run `git pull` or download `didymus.py` again. Your settings and history stay.
+When you open the menu, DIDYMUS looks at GitHub for a new version, at most once a day. You won't see anything unless there is one. If there is, it shows what changed and lets you update, wait until tomorrow, or skip that version.
+
+If you cloned the repo, updating runs `git pull`. If you only downloaded the file, it tries out the new one first and then swaps it in. Your settings and history stay either way.
+
+To stop the daily check, set Settings > Ask about updates to never. You can still check yourself with Settings > Check for updates or `python didymus.py --update`. Running a test from a command never checks.
 
 ## Commands
 
@@ -158,4 +162,4 @@ The tests do have to talk to other servers, and those can see your public addres
 | Path | Team Cymru, to look up who owns each hop |
 | Tamper check | Mozilla, and three public websites |
 | Call test | Cloudflare, Google |
-| Update check | GitHub, only when you ask |
+| Update check | GitHub, once a day unless you turn it off |

@@ -35,6 +35,7 @@ no wait at the end (for scripts).
 """
 import _thread
 import argparse
+import ast
 import atexit
 import http.client
 import ipaddress
@@ -60,7 +61,11 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
 
-VERSION = "4.4"
+VERSION = "4.5"
+# What each version changed, newest first. The update screen of older copies shows this.
+CHANGES = {
+    "4.5": "DIDYMUS can now tell you about a new version and update itself. You can turn that off in Settings.",
+}
 
 # ---------------------------------------------------------------- settings
 # Used if the private file has "servers": "fixed", or if no close server is found.
@@ -2286,14 +2291,15 @@ def choose(title, items, selected=0, breaks=(), note=""):
     while True:
         size = shutil.get_terminal_size((80, 20))
         width = size.columns - 3
-        room = size.lines - len(items) - 4 - 2 * bool(note)
+        notes = note.splitlines()
+        room = size.lines - len(items) - 4 - len(notes) - bool(notes)
         dividers = breaks if room >= 17 else ()          # a low window has no dividers
         if draw:
             second_screen(True)
             clear_screen()
             banner(short=room < 13)
-            if note:
-                print("  " + note[:width])
+            for text in notes:
+                print("  " + text[:width])
             heading(title)
             if room >= 17:
                 print("  Arrow keys and Enter, or press the key\n")
@@ -2333,23 +2339,150 @@ def file_facts(url):
         return f"it does not work: {explain(error)}"
 
 
+def number(version):
+    return [int(n) for n in version.split(".") if n]
+
+
+def latest(timeout=8):
+    """Return (version, program file) from GitHub."""
+    conn, response = open_url(UPDATE_URL, timeout=timeout)
+    try:
+        source = response.read(5_000_000)
+    finally:
+        conn.close()
+    match = re.search(rb'^VERSION = "(\d[\d.]*)"', source, re.M)
+    if not match:
+        raise ValueError("no version number in the file")
+    return match.group(1).decode(), source
+
+
+def changes(source):
+    """What is new in this program file, as (version, text), newest first."""
+    match = re.search(r"^CHANGES = (\{.*?^\})", source.decode("utf-8", "replace").replace("\r", ""), re.M | re.S)
+    try:
+        found = [(v, "".join(c for c in text if c.isprintable())) for v, text in ast.literal_eval(match[1]).items()
+                 if number(v) > number(VERSION)]
+    except (TypeError, ValueError, SyntaxError, AttributeError):
+        return []
+    return sorted(found, key=lambda change: number(change[0]), reverse=True)
+
+
+def change_lines(source, width):
+    return [("" if i else version).ljust(6) + part for version, text in changes(source)
+            for i, part in enumerate(textwrap.wrap(text, max(20, width - 6)))]
+
+
 def check_update():
     """Compare this version with the one on GitHub. Return a short text."""
     try:
-        conn, response = open_url(UPDATE_URL)
-        try:
-            text = response.read(200000).decode("utf-8", "replace")
-        finally:
-            conn.close()
-    except (OSError, http.client.HTTPException) as error:
-        return f"Could not check for updates: {explain(error)}"
-    match = re.search(r'^VERSION = "([\d.]+)"', text, re.M)
-    if not match:
-        return "Could not check for updates: no version number in the file"
-    newest = match.group(1)
-    if [int(n) for n in newest.split(".") if n] > [int(n) for n in VERSION.split(".")]:
-        return f"Version {newest} is available. This is {VERSION}. Get it at {HOME_PAGE}"
+        newest, source = latest()
+    except (OSError, ValueError, http.client.HTTPException) as error:
+        return f"Could not check for updates: {explain(error) if isinstance(error, OSError) else error}"
+    if number(newest) > number(VERSION):
+        return "\n".join([f"Version {newest} is available. This is {VERSION}. Get it at {HOME_PAGE}"]
+                         + change_lines(source, 90))
     return f"No update. This is version {VERSION}, and GitHub has {newest}."
+
+
+def install_update(version, source):
+    """Replace this program. Return an error text, or "" if it worked."""
+    here = Path(__file__).resolve()
+    new = here.with_name("didymus.new.py")
+    try:
+        if (here.parent / ".git").exists():
+            def git(*words):
+                return subprocess.run(["git", "-C", str(here.parent), *words], stdin=subprocess.DEVNULL, timeout=60,
+                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                      env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+            if b"dangerbunny17/" in git("remote", "get-url", "origin").stdout:
+                git("pull", "--ff-only")
+                if f'VERSION = "{version}"'.encode() in here.read_bytes():
+                    return ""
+                return "Not updated: git pull did not work. Run it yourself to see why."
+        # Start the new file once, so that a damaged download cannot replace this one.
+        new.write_bytes(source)
+        test = subprocess.run([sys.executable, str(new), "--version"], stdin=subprocess.DEVNULL, timeout=30,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        if test.returncode or version.encode() not in test.stdout:
+            return "Not updated: the new version does not start on this computer."
+        shutil.copymode(here, new)
+        os.replace(new, here)
+        return ""
+    except (OSError, subprocess.SubprocessError) as error:
+        return f"Not updated: {error}"
+    finally:
+        try:
+            new.unlink()
+        except OSError:
+            pass
+
+
+def restart():
+    """Run the new version in this window, then close with its exit code."""
+    second_screen(False)
+    sys.stdout.flush()
+    child = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), *sys.argv[1:]])
+    while True:
+        try:
+            code = child.wait()
+            break
+        except KeyboardInterrupt:      # Ctrl+C is for the new version
+            pass
+    os._exit(code)
+
+
+def offer_update(version, source, config):
+    """Ask what to do with a new version. Return a note for the next menu."""
+    size = shutil.get_terminal_size((80, 20))
+    news, most = change_lines(source, min(size.columns - 4, 90)), max(3, size.lines - 14)
+    if len(news) > most:
+        news = news[:most - 1] + ["..."]
+    note = "\n".join([f"Version {version} is out. You have {VERSION}."] + ([""] + news if news else []))
+    answer = choose("Update DIDYMUS?", [("U", "Update now", "", ""), ("N", "Not now", "", "asks again tomorrow"),
+                                        ("S", "Skip this version", "", "stays quiet until the next one")], note=note)
+    if answer == 1:
+        return ""
+    if answer == 2:
+        config["skip_version"] = version
+        return f"Skipped version {version}."
+    print("\n  Updating...", flush=True)
+    error = install_update(version, source)
+    if not error:
+        restart()
+    return error
+
+
+def daily_update():
+    """Once a day, look for a new version. Silent unless there is one."""
+    today, found = f"{datetime.now():%Y-%m-%d}", []
+    try:
+        config = load_config()
+    except SystemExit:
+        return ""
+    if config.get("ask_updates") is False or config.get("update_day") == today:
+        return ""
+
+    def look():
+        try:
+            found.append(latest(timeout=2))
+        except (OSError, ValueError, http.client.HTTPException):
+            pass
+
+    thread = threading.Thread(target=look, daemon=True)        # a name lookup has no timeout
+    thread.start()
+    thread.join(2)
+    if not found:
+        return ""
+    config["update_day"] = today
+    note, (version, source) = "", found[0]
+    try:
+        save_config(config)            # before the question, because an update does not come back
+        if number(version) > number(VERSION) and version != config.get("skip_version"):
+            note = offer_update(version, source, config)
+            save_config(config)
+    except OSError as error:
+        note = f"Could not save the settings: {error}"
+    return note
 
 
 def web_address(text):
@@ -2384,6 +2517,7 @@ def settings():
             ("6", "Seconds per test", "", str(config.get("seconds", SECONDS))),
             ("7", "Connections", "", str(config.get("streams", STREAMS))),
             ("8", "Check for updates", "", f"this is version {VERSION}"),
+            ("9", "Ask about updates", "", "never" if config.get("ask_updates") is False else "once a day"),
             ("X", "Back", "", ""),
         ]
         place = choose("Settings", items, place, note=note)
@@ -2424,7 +2558,14 @@ def settings():
             note = "Closest: " + ", ".join(f"{n.split(', ')[0]} {d:.0f} ms" for d, n, _ in servers[:4])
         elif key == "8":
             print("\n  Checking...")
-            note = check_update()
+            try:
+                newest, source = latest()
+                newer = number(newest) > number(VERSION)
+            except (OSError, ValueError, http.client.HTTPException):
+                newer = False
+            note = offer_update(newest, source, config) if newer else check_update()
+        elif key == "9":
+            config["ask_updates"] = config.get("ask_updates") is False
         elif key == "5":
             config["lock_servers"] = not config.get("lock_servers")
         elif key == "6":
@@ -2481,9 +2622,11 @@ def start():
     if not arguments and interactive():
         again, step = True, "m"
     code = place = 0
+    note = daily_update() if again else ""
     while step != "x":
         if step == "m":
-            place = choose("Select a test", MENU, place, (4, 10))
+            place = choose("Select a test", MENU, place, (4, 10), note)
+            note = ""
             arguments = MENU[place][-1]
             if arguments is None:
                 second_screen(False)

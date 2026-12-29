@@ -1,7 +1,12 @@
 """The update check. All version numbers come from VERSION in the program."""
 import http.server
 import re
+import shutil
+import subprocess
+import sys
+import tempfile
 import threading
+import time
 from pathlib import Path
 
 from common import check, equal, finish, program as p
@@ -24,6 +29,7 @@ server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
 threading.Thread(target=server.serve_forever, daemon=True).start()
 p.UPDATE_URL = f"http://127.0.0.1:{server.server_address[1]}/didymus.py"
 source = Path(p.__file__).read_bytes()
+p_folder = Path(p.__file__).resolve().parent
 major, minor = map(int, p.VERSION.split(".")[:2])
 
 
@@ -57,6 +63,97 @@ p.VERSION = f"{major}.9"           # compare as numbers: .10 comes after .9
 newer(f"{major}.10")
 p.VERSION = f"{major}.10"
 not_newer(f"{major}.9")
+
+p.VERSION = f"{major}.{minor}"
+
+# ---- the changelog
+equal("CHANGES starts with this version", next(iter(p.CHANGES)), p.VERSION)
+NEXT = f"{major}.{minor + 1}"
+new_file = re.sub(rb'(?m)^VERSION = "[^"]*"', b'VERSION = "%s"' % NEXT.encode(), source).replace(
+    b"CHANGES = {", b'CHANGES = {\n    "%s": "Something \\x1b[31mnew",' % NEXT.encode(), 1)
+equal("only newer changes, without control characters", p.changes(new_file), [(NEXT, "Something [31mnew")])
+for name, text in (("no list", b"x"), ("code in the list", b"CHANGES = {\n'9.9': exit(),\n}")):
+    equal(f"changes: {name}", p.changes(text), [])
+
+# ---- the daily question
+page["body"], asked, reply, real_install = new_file, [], [1], p.install_update
+
+
+def choose(title, items, note="", **_):
+    asked.append(note)
+    return reply[0]
+
+
+p.choose, p.restart = choose, lambda: asked.append("restart")
+p.install_update = lambda version, _: asked.append(f"install {version}") or ""
+
+
+def opens(name, expected, **config):
+    """Open the program with these settings. Return the settings after."""
+    asked.clear()
+    p.save_config({"devices": {}, **config})
+    p.daily_update()
+    equal(name, len(asked), expected)
+    return p.load_config()
+
+
+today = time.strftime("%Y-%m-%d")
+after = opens("a new version: one question", 1)
+check("it shows the change", NEXT in asked[0] and "Something" in asked[0], asked)
+equal("not now: ask again tomorrow", (after["update_day"], "skip_version" in after), (today, False))
+opens("already checked today", 0, update_day=today)
+opens("checked on another day", 1, update_day="2020-01-01")
+opens("turned off", 0, ask_updates=False)
+reply[0] = 2
+after = opens("skip", 1)
+opens("a skipped version stays quiet", 0, skip_version=after["skip_version"])
+opens("the version after a skipped one", 1, skip_version=p.VERSION)
+reply[0] = 0
+opens("update: ask, install, restart", 3)
+page["body"] = source
+opens("no new version: silent", 0)
+page["body"] = b"junk"
+equal("a bad answer is not a check", "update_day" in opens("a bad answer: silent", 0), False)
+
+# ---- the update itself
+p.install_update = real_install
+folder = Path(tempfile.mkdtemp(prefix="didymus-test-"))
+copy = folder / "didymus.py"
+p.__file__ = str(copy)
+for name, body, works in (("damaged", new_file[:len(new_file) // 2], False), ("old", source, False), ("good", new_file, True)):
+    copy.write_bytes(source)
+    error = p.install_update(NEXT, body)
+    equal(f"{name} file: result", (error == "", copy.read_bytes() == new_file), (works, works))
+    equal(f"{name} file: nothing left", [f.name for f in folder.glob("*.py")], ["didymus.py"])
+
+(folder / "child.py").write_text("import sys; print('child', sys.argv[1:]); sys.exit(7)")
+done = subprocess.run([sys.executable, "-c", "import sys; sys.path.insert(0, sys.argv.pop(1)); import didymus; "
+                       "didymus.__file__ = sys.argv.pop(1); didymus.restart()", str(p_folder), str(folder / "child.py"),
+                       "--settings"], stdout=subprocess.PIPE)
+equal("restart: same arguments, and its exit code", (done.stdout.strip(), done.returncode), (b"child ['--settings']", 7))
+
+if shutil.which("git"):
+    def git(where, *words):
+        subprocess.run(["git", "-C", str(where), "-c", "user.name=test", "-c", "user.email=test@example.com",
+                        "-c", "core.autocrlf=false", *words], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    origin, clone = folder / "dangerbunny17" / "didymus", folder / "clone"
+    origin.mkdir(parents=True)
+    git(origin, "init")
+    (origin / "didymus.py").write_bytes(source)
+    git(origin, "add", ".")
+    git(origin, "commit", "-m", "old")
+    git(folder, "clone", origin.as_posix(), str(clone))
+    (origin / "didymus.py").write_bytes(new_file)
+    git(origin, "commit", "-am", "new")
+    p.__file__ = str(clone / "didymus.py")
+    (clone / "didymus.py").write_bytes(source + b"# mine\n")
+    check("clone: changed files are kept", p.install_update(NEXT, new_file).startswith("Not updated")
+          and (clone / "didymus.py").read_bytes().endswith(b"# mine\n"))
+    git(clone, "checkout", "didymus.py")
+    equal("clone: git pull", p.install_update(NEXT, new_file), "")
+    check("clone: new version, clean", f'VERSION = "{NEXT}"'.encode() in (clone / "didymus.py").read_bytes() and
+          not subprocess.run(["git", "-C", str(clone), "status", "-s"], stdout=subprocess.PIPE).stdout)
 
 page["body"] = b"junk"
 equal("no version in the file", p.check_update(), "Could not check for updates: no version number in the file")
