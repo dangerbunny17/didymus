@@ -60,7 +60,7 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
 
-VERSION = "4.1"
+VERSION = "4.2"
 
 # ---------------------------------------------------------------- settings
 # Fixed download servers. These are used if the private file contains
@@ -193,7 +193,10 @@ SYSTEM = platform.system()
 
 # ---------------------------------------------------------------- output
 COLOR = sys.stdout.isatty() and "NO_COLOR" not in os.environ
-GOLD, DOWN, UP, GRAY, BOLD = "38;5;179", "38;5;80", "38;5;176", "90", "1"
+FULL_COLOR = SYSTEM == "Windows" or os.environ.get("COLORTERM") in ("truecolor", "24bit")
+ACCENT = "38;5;180"            # titles
+FRAME = "38;2;138;122;106" if FULL_COLOR else "38;5;101"      # the frame of the logo
+DOWN, UP, GRAY, BOLD = "38;5;80", "38;5;176", "90", "1"
 VERDICTS = {"good": "38;5;114", "fair": "38;5;215", "bad": "38;5;203"}   # green, orange, red
 ERROR_MARK = "no answer: "
 DIVIDER = "---"                # a line of a box that becomes a divider
@@ -246,17 +249,27 @@ def tint(text):
     return scale + mark + paint(columns, DOWN) if mark else text
 
 
-HAND = r'''
-     .-. .-.
- .-. | | | | .-.
- | | | | | | | |
- | | | | | | | |  .-.
- | '-' '-' '-' | / /
- |             |/ /
- |     <+>       /
-  \             /
-   \___________/
-'''.strip("\n").splitlines()
+# The symbol of Saint Thomas: a carpenter's square in front of a spear. Each letter is one
+# dot with a color. Two lines of dots are one line on the screen.
+LOGO = """
+.........HH.........
+.........LL.........
+........HLLH........
+........HLLH........
+.......HHHHHH.......
+.........SS.........
+........EEEE........
+.......EEAAEE.......
+......EEAAAAEE......
+.....EEAASSAAEE.....
+....EEAA.SS.AAEE....
+...EEAT..SS..TAEE...
+..EEAA...SS...AAEE..
+...AA....SS....AA...
+""".split()
+LOGO_COLORS = {"H": ("2;201;209;217", "5;252"), "L": ("2;255;255;255", "5;231"), "S": ("2;141;152;165", "5;246"),
+               "E": ("2;217;160;102", "5;179"), "A": ("2;154;90;52", "5;130"), "T": ("2;59;31;16", "5;235")}
+LOGO_COLORS = {letter: colors[0 if FULL_COLOR else 1] for letter, colors in LOGO_COLORS.items()}
 
 TITLE = r'''
 ██████  ██ ██████  ██    ██ ███    ███ ██    ██ ███████
@@ -270,35 +283,54 @@ TITLE = r'''
 VERSE = "\"Unless I see the nail marks... I will not believe.\""
 
 
-def hand():
-    """The hand in gold, with the nail mark in red."""
-    red = VERDICTS["bad"]
-    return [paint("<+>", red).join(paint(part, GOLD) for part in text.split("<+>")) for text in HAND]
+def logo():
+    """The logo as 7 lines of 20 columns."""
+    lines = []
+    for upper, lower in zip(LOGO[::2], LOGO[1::2]):
+        text = ""
+        for up, low in zip(upper, lower):
+            if up == low == ".":
+                text += " "
+            elif low == "." or up == ".":
+                text += paint("\u2584" if up == "." else "\u2580", f"38;{LOGO_COLORS[low if up == '.' else up]}")
+            elif up == low or not COLOR:
+                text += paint("\u2588", f"38;{LOGO_COLORS[up]}")
+            else:
+                text += paint("\u2580", f"38;{LOGO_COLORS[up]};48;{LOGO_COLORS[low]}")
+        lines.append(text)
+    return lines
 
 
-def framed_banner(columns=100):
-    """The frame as a list of lines. Below 100 columns, it has no hand."""
+CARD = 86                      # width of the title card with the logo
+
+
+def framed_banner(columns=CARD, height=9):
+    """The title card as a list of lines. If it is wider than CARD, the content is in the
+    middle. If it is narrower, it has no logo."""
     version, width = f"v{VERSION}", columns - 2
-    right = [paint(text, BOLD) for text in TITLE] + ["", " " + VERSE]
-    if columns < 100:
-        body = ["  " + text for text in right]
+    body = [paint(text, BOLD) for text in TITLE] + ["", " " + VERSE]
+    if columns < CARD:
+        body = ["  " + text for text in body]
     else:
-        body = [" " * 9 + pad(left, 32) + text for left, text in zip(hand(), [""] + right + [""])]
+        left = " " * (2 + (columns - CARD) // 2)
+        body = [left + mark + "   " + text for mark, text in zip(logo(), body)]
+    above = (height - 2 - len(body)) // 2
+    body = [""] * above + body + [""] * (height - 2 - len(body) - above)
     top = "\u2550" * (width - len(version) - 6) + f"[ {version} ]\u2550\u2550"
     end = "\u2550\u2550[ JOHN 20:25 ]".ljust(width - 10, "\u2550") + "/" * 8 + "\u2550\u2550"
-    side = paint("\u2551", GOLD)
-    return ([paint("\u2554" + top + "\u2557", GOLD)] + [side + pad(text, width) + side for text in body]
-            + [paint("\u255a" + end + "\u255d", GOLD)])
+    side = paint("\u2551", FRAME)
+    return ([paint("\u2554" + top + "\u2557", FRAME)] + [side + pad(text, width) + side for text in body]
+            + [paint("\u255a" + end + "\u255d", FRAME)])
 
 
 def banner(short=False):
     size = shutil.get_terminal_size((80, 20))
     if short:
         lines = [f"  DIDYMUS v{VERSION}"]
-    elif size.columns >= 104:
+    elif size.columns >= CARD + 4:
         lines = ["  " + text for text in framed_banner()]
-    elif size.columns >= 60:       # the hand above the title, if there is space
-        lines = [" " * 11 + text for text in hand()] if size.lines >= 40 else []
+    elif size.columns >= 60:       # the logo above the title, if there is space
+        lines = [" " * 19 + text for text in logo()] + [""] if size.lines >= 40 else []
         lines += ["  " + paint(text, BOLD) for text in TITLE] + ["", "  " + VERSE, f"  JOHN 20:25   v{VERSION}"]
     else:
         lines = [f"  DIDYMUS v{VERSION}"]
@@ -507,7 +539,7 @@ class Dashboard:
             parts = [text] if visible(text) <= inside else textwrap.wrap(text, inside, subsequent_indent="    ")
             body += [f"{side} {pad(part, inside)} {side}" for part in parts]
         body += [f"{side} {' ' * inside} {side}"] * (height - 2 - len(body))
-        top = paint("\u250c\u2500", GRAY) + " " + paint(title, f"1;{GOLD}") + " "
+        top = paint("\u250c\u2500", GRAY) + " " + paint(title, f"1;{ACCENT}") + " "
         return ([top + paint("\u2500" * (width - len(title) - 5) + "\u2510", GRAY)] + body
                 + [paint("\u2514" + "\u2500" * (width - 2) + "\u2518", GRAY)])
 
@@ -558,8 +590,8 @@ class Dashboard:
         count = self.columns()
         if count < 3:
             return self.compose_narrow(count)
-        frame = framed_banner()
-        lines = [f"{left} {right}" for left, right in zip(frame, self.results(len(frame), self.WIDTH - 101))]
+        frame = framed_banner(height=11)               # as high as the averages
+        lines = [f"{left} {right}" for left, right in zip(frame, self.results(len(frame), self.WIDTH - CARD - 1))]
         for groups in self.ROWS:
             groups = [[n for n in group if n in self.plan] for group in groups]
             groups = [group for group in groups if group]
@@ -597,7 +629,7 @@ class Dashboard:
         name = list(self.panels)[-1] if self.panels else None
         if name not in self.plan:                      # the averages have their own box
             return
-        title = f" {paint(self.panels[name][0], f'1;{GOLD}')} "
+        title = f" {paint(self.panels[name][0], f'1;{ACCENT}')} "
         start = next((number for number, text in enumerate(lines) if title in text), 0)
         end = start + len(self.panel(name, width=self.BOX if self.columns() > 1 else 63))
         if start < self.top or end > self.top + room:
@@ -653,7 +685,7 @@ def heading(text):
     if BOARD.on:
         BOARD.add(text)
     else:
-        print("\n" + paint(text, f"1;{GOLD}"))
+        print("\n" + paint(text, f"1;{ACCENT}"))
 
 
 def live(text, boxed=None):
@@ -1666,7 +1698,7 @@ def world_test():
     row("", paint("   min    avg loss%", GRAY), 18)
     for (name, _, _), (low, average, loss) in zip(WORLD, results):
         row(name, "no reply" if low is None else f"{low:6.1f} {average:6.1f} {loss:5.0f}  "
-            + paint(bar(average, top, 10), GOLD), 18)
+            + paint(bar(average, top, 10), ACCENT), 18)
     return {name: round(r[1], 1) for (name, _, _), r in zip(WORLD, results) if r[1] is not None}
 
 
@@ -2288,9 +2320,9 @@ def choose(title, items, selected=0, breaks=(), note=""):
             if number in dividers:
                 print("  " + paint("\u2500" * min(width, 90), GRAY))
             if number == selected:
-                print("  " + paint(item, f"7;{GOLD}"))
+                print("  " + paint(item, f"7;{ACCENT}"))
             else:
-                print("  " + item[:2] + paint(item[2:3], f"1;{GOLD}") + item[3:23]
+                print("  " + item[:2] + paint(item[2:3], f"1;{ACCENT}") + item[3:23]
                       + paint(item[23:33], GRAY) + item[33:])
         sys.stdout.flush()
         pressed = read_key(flush=first, watch=True)

@@ -1,4 +1,4 @@
-<img src="assets/icon.svg" width="128" alt="An open hand with a nail mark">
+<img src="assets/icon.svg" width="96" alt="A carpenter's square and a spear">
 
 # DIDYMUS
 
@@ -15,7 +15,7 @@ A full network test for the terminal. One Python file, no packages to install, n
       John 20:25
 ```
 
-Didymus is the other name of the apostle Thomas, who did not believe it until he saw it himself. Before version 4.0, this program was THIRD SEAL.
+Didymus is the other name of the apostle Thomas, who did not believe it until he saw it himself. The logo is his traditional symbol, a carpenter's square and a spear. Before version 4.0, this program was THIRD SEAL.
 
 > This project was vibecoded — built with Claude (Anthropic) as the implementation engine.
 > The product vision, design, and workflow logic are human; the code is AI-assisted.
