@@ -1,13 +1,8 @@
-"""The change of name from THIRD SEAL to DIDYMUS: old settings, old commands and old update checks."""
-import re
-import subprocess
-import sys
+"""The change of name from THIRD SEAL to DIDYMUS: old settings and history move."""
 import tempfile
 from pathlib import Path
 
-from common import check, equal, finish, program as p
-
-REPO = Path(p.__file__).resolve().parent
+from common import equal, finish, program as p
 
 
 def move(*folders):
@@ -27,10 +22,4 @@ equal("the newest old settings are used", move(".netcheck", ".thirdseal"), {".di
 equal("settings of DIDYMUS are not replaced", move(".didymus", ".thirdseal"),
       {".didymus": ".didymus", ".thirdseal": ".thirdseal"})
 equal("a new user has no folder yet", move(), {})
-
-done = subprocess.run([sys.executable, str(REPO / "thirdseal.py"), "--version"], stdout=subprocess.PIPE,
-                      stderr=subprocess.STDOUT, timeout=30)
-equal("the old command starts DIDYMUS", done.stdout.decode().strip(), f"DIDYMUS v{p.VERSION}")
-old = re.search(r'^VERSION = "([\d.]+)"', (REPO / "thirdseal.py").read_text(encoding="utf-8"), re.M)
-check("older copies find a new version", old and [int(n) for n in old.group(1).split(".")] > [3, 10])
 finish()

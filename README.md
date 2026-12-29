@@ -1,4 +1,4 @@
-<img src="assets/icon.svg" width="96" alt="A carpenter's square and a spear">
+<img src=".github/icon.svg" width="96" alt="A carpenter's square and a spear">
 
 # DIDYMUS
 
@@ -194,7 +194,7 @@ python didymus.py --help
 
 There is no installer. To update, replace `didymus.py`, or run `git pull` in the folder. Your settings and history stay.
 
-If you used THIRD SEAL: the first start of DIDYMUS moves your settings and history from the `.thirdseal` folder to `.didymus`. A `thirdseal_private.json` file still works, and `python thirdseal.py` starts DIDYMUS.
+If you used THIRD SEAL: the first start of DIDYMUS moves your settings and history from the `.thirdseal` folder to `.didymus`. A `thirdseal_private.json` file still works.
 
 To check for a new version, use **Settings > Check for updates**, or `python didymus.py --update`. The program does not check by itself, and it does not change its own file.
 
