@@ -12,7 +12,6 @@ Comprehensive Network Test.
       ██████  ██ ██████     ██    ██      ██  ██████  ███████
 
       "Unless I see the nail marks... I will not believe."
-      John 20:25
 ```
 
 > This project was vibecoded — built with Claude (Anthropic) as the implementation engine.

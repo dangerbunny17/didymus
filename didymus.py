@@ -63,9 +63,10 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
 
-VERSION = "5.3.1"            # big change . new feature . fix
+VERSION = "5.3.2"            # big change . new feature . fix
 # What each version changed, newest first. The update screen of older copies shows this.
 CHANGES = {
+    "5.3.2": "The Bible reference is gone from the title card, because the quote works fine without it.",
     "5.3.1": "The time now counts while the test runs, in the corner of the Average box, so you don't have to wait "
              "for the end to see it. I also rewrote these notes, because some of them were hard to follow.",
     "5.3.0": "When a test is done, the last line tells you how long it took.",
@@ -296,7 +297,7 @@ TITLE = r'''
 '''.strip("\n").splitlines()
 
 
-VERSE = "\"Unless I see the nail marks... I will not believe.\""
+QUOTE = "\"Unless I see the nail marks... I will not believe.\""
 
 
 def logo():
@@ -323,7 +324,7 @@ CARD = 86                      # width of the title card with the logo
 def framed_banner(columns=CARD, height=9):
     """The title card. Narrower than CARD: no logo."""
     version, width = f"v{VERSION}", columns - 2
-    body = [paint(text, BOLD) for text in TITLE] + ["", " " + VERSE]
+    body = [paint(text, BOLD) for text in TITLE] + ["", " " + QUOTE]
     if columns < CARD:
         body = ["  " + text for text in body]
     else:
@@ -332,7 +333,7 @@ def framed_banner(columns=CARD, height=9):
     above = (height - 2 - len(body)) // 2
     body = [""] * above + body + [""] * (height - 2 - len(body) - above)
     top = "\u2550" * (width - len(version) - 6) + f"[ {version} ]\u2550\u2550"
-    end = "\u2550\u2550[ JOHN 20:25 ]".ljust(width - 10, "\u2550") + "/" * 8 + "\u2550\u2550"
+    end = "\u2550" * (width - 10) + "/" * 8 + "\u2550\u2550"
     side = paint("\u2551", FRAME)
     return ([paint("\u2554" + top + "\u2557", FRAME)] + [side + pad(text, width) + side for text in body]
             + [paint("\u255a" + end + "\u255d", FRAME)])
@@ -346,7 +347,7 @@ def banner(short=False):
         lines = ["  " + text for text in framed_banner()]
     elif size.columns >= 60:       # the logo above the title, if there is space
         lines = [" " * 19 + text for text in logo()] + [""] if size.lines >= 40 else []
-        lines += ["  " + paint(text, BOLD) for text in TITLE] + ["", "  " + VERSE, f"  JOHN 20:25   v{VERSION}"]
+        lines += ["  " + paint(text, BOLD) for text in TITLE] + ["", "  " + QUOTE, f"  v{VERSION}"]
     else:
         lines = [f"  DIDYMUS v{VERSION}"]
     print("\n" + "\n".join(text.rstrip() for text in lines) + "\n")
