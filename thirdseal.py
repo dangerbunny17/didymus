@@ -60,7 +60,7 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
 
-VERSION = "3.9"
+VERSION = "3.10"
 
 # ---------------------------------------------------------------- settings
 # Fixed download servers. These are used if the private file contains
@@ -505,7 +505,7 @@ class Dashboard:
                 + [paint("\u2514" + "\u2500" * (width - 2) + "\u2518", GRAY)])
 
     def panel(self, name, height=0, width=BOX):
-        title, *lines = self.panels.get(name, [self.plan[name]])
+        title, *lines = self.panels.get(name) or [self.plan[name]]
         if self.status and name in self.panels and name == list(self.panels)[-1]:
             lines.append(self.status)
         return self.box(title, lines, width, height)
@@ -587,9 +587,9 @@ class Dashboard:
 
     def find_current(self, lines, room):
         """Move the view if the box of the current test is not completely in it."""
-        if not self.panels:
+        name = list(self.panels)[-1] if self.panels else None
+        if name not in self.plan:                      # the averages have their own box
             return
-        name = list(self.panels)[-1]
         title = f" {paint(self.panels[name][0], f'1;{GOLD}')} "
         start = next((number for number, text in enumerate(lines) if title in text), 0)
         end = start + len(self.panel(name, width=self.BOX if self.columns() > 1 else 63))

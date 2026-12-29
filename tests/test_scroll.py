@@ -4,6 +4,7 @@ import io
 import os
 import re
 
+import fake_network
 from common import check, equal, finish, program as p
 
 TITLES = ("Network", "Ping, ms", "Path to 1.1.1.1, ms", "World, ms", "Tamper check", "Call test, ms", "Speed, Mbps")
@@ -65,4 +66,23 @@ shown = [t for t in screen(p.transfer_progress, "Download: Ashburn", start, Fals
 result = [t for t in screen(p.row, "Ashburn, RackNerd", f"{'11':>4} {595.4:6.1f}   587   600", 24) if "Ashburn" in t][0]
 equal("the speed is in the column of the average", shown.index("595.4"), result.index("595.4"))
 equal("the boxes keep their width with a progress bar", len(shown), len(result))
+
+# Complete runs, from the first test to the average, also on Windows.
+class Window(io.StringIO):
+    def isatty(self):
+        return True
+
+
+fake_network.install(0)
+for columns, lines in ((213, 52), (120, 30), (70, 20)):
+    for option in ("--full", "--quick", "--health", "--speed"):
+        size[0], text, error = os.terminal_size((columns, lines)), Window(), None
+        with contextlib.redirect_stdout(text):
+            try:
+                p.main(True, [option])
+            except Exception as fault:
+                error = repr(fault)
+            board.close(keep=False)
+        equal(f"{columns}x{lines}: {option} ends without an error", error, None)
+        check(f"{columns}x{lines}: {option} shows the average", "Average" in text.getvalue())
 finish()
