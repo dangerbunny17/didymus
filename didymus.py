@@ -61,9 +61,10 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
 
-VERSION = "4.7"
+VERSION = "4.8"
 # What each version changed, newest first. The update screen of older copies shows this.
 CHANGES = {
+    "4.8": "Every box now shows what it is waiting for and counts the seconds, so you can see that it is running.",
     "4.7": "Fixes a gap in the safer updating from 4.6, on Windows.",
     "4.6": "Messages above the menu no longer disappear in a small window. Updating is safer too.",
     "4.5": "DIDYMUS can now tell you about a new version and update itself. You can turn that off in Settings.",
@@ -412,6 +413,7 @@ class Dashboard:
         self.speeds = {}           # all speed samples, for the two graphs
         self.expected = {}
         self.status = ""           # progress, on the line where the next result comes
+        self.since = 0.0           # time of the last result or change of the progress
         self.drawn = 0             # width of the results on the screen
         self.lock = threading.RLock()                  # only one thread draws at a time
         self.done, self.watcher = threading.Event(), None
@@ -428,6 +430,7 @@ class Dashboard:
         if self.on:
             second_screen(True)
             self.status, self.top, self.follow = "", 0, True
+            self.since = time.monotonic()
             self.draw()
             self.done.clear()
             self.start_keys()
@@ -448,7 +451,7 @@ class Dashboard:
 
     def watch(self, size):
         """Scroll and resize while a test runs."""
-        changed = None             # time of the last change
+        changed, drawn = None, 0   # time of the last change of size; seconds in the last drawing
         while not self.done.is_set():
             pressed = []
             if self.keys:
@@ -462,10 +465,12 @@ class Dashboard:
             if size != before:
                 changed = time.monotonic()
             settled = changed is not None and time.monotonic() - changed > 0.2
+            seconds = int(time.monotonic() - self.since)
             if pressed:
                 self.scroll(pressed)
-            elif size != before or settled:            # one more time after the last change
+            elif size != before or settled or (seconds and seconds != drawn):    # settled: one more time
                 self.draw()
+            drawn = seconds
             if settled:
                 changed = None
 
@@ -502,20 +507,28 @@ class Dashboard:
     def add(self, title):
         with self.lock:
             self.panels[title.replace(",", " ").split()[0]] = [title]
-            self.status = ""
+            self.status, self.since = "", time.monotonic()
             self.draw()
 
     def write(self, text):
         with self.lock:
             self.panels[list(self.panels)[-1]].append(text)
-            self.status = ""                           # the result replaces the progress
+            self.status, self.since = "", time.monotonic()       # the result replaces the progress
             self.draw()
 
     def progress(self, text):
         with self.lock:
-            self.status = clip(text, self.BOX - 4)
+            text = clip(text, self.BOX - 4)
+            if text != self.status:
+                self.status, self.since = text, time.monotonic()
             if text:                                   # if empty, the next result draws it
                 self.draw()
+
+    def waiting(self):
+        """The progress line. It counts seconds if nothing changes, to show that the test still runs."""
+        seconds = int(time.monotonic() - self.since) if self.watcher else 0
+        text = self.status or (paint("Working...", GRAY) if seconds else "")
+        return text + paint(f" {seconds} s", GRAY) if seconds and visible(text) < self.BOX - 10 else text
 
     def feed(self, key, mbps):
         """Add one speed sample. The next progress line draws the graph."""
@@ -540,8 +553,10 @@ class Dashboard:
 
     def panel(self, name, height=0, width=BOX):
         title, *lines = self.panels.get(name) or [self.plan[name]]
-        if self.status and name in self.panels and name == list(self.panels)[-1]:
-            lines.append(self.status)
+        current = list(self.panels)[-1] if self.panels else next(iter(self.plan))
+        waiting = self.waiting() if self.on and name == current else ""
+        if waiting:
+            lines.append(waiting)
         return self.box(title, lines, width, height)
 
     def small_graph(self, key, width):
@@ -1212,6 +1227,7 @@ def servers_test(config):
 # ---------------------------------------------------------------- health check
 def health_check(config, history):
     heading("Network")
+    live("  Looking up your adapter and router...")
     link = connection_info()
     result = {"adapter": link["adapter"], "link_mbps": link["mbps"]}
     previous = next((r["health"] for r in reversed(history) if r.get("health")), {})
@@ -1224,11 +1240,12 @@ def health_check(config, history):
         row("Link speed", f"{link['mbps']} Mbps")
 
     if link["wifi"]:
+        live("  Reading the Wi-Fi signal...")
         for name, text in wifi_info(link["adapter"]):
             row(name, text)
 
     # 2. Ping the router, internet and your devices at the same time
-    live("  Pinging...")
+    live("  Pinging your router and the internet...")
     targets = ([("Router", link["gateway"])] if link["gateway"] else []) + PING_TARGETS
     devices = config["devices"]
     with ThreadPoolExecutor(max_workers=32) as pool:
@@ -1244,7 +1261,7 @@ def health_check(config, history):
         result["jitter_ms"] = round(statistics.mean(p["jitter"] for p in good), 1)
 
     # 3. DNS changes names (github.com) into addresses
-    live("  DNS...")
+    live("  Asking DNS servers...")
     with ThreadPoolExecutor(max_workers=8) as pool:
         lookups = [t for t in pool.map(dns_system, DNS_NAMES) if t is not None]
         direct = list(pool.map(lambda t: dns_direct(t[1], "wikipedia.org"), PING_TARGETS))
@@ -1255,15 +1272,16 @@ def health_check(config, history):
         row(f"DNS, {name} {ip}", "no reply" if delay is None else f"{delay:.0f} ms")
 
     # 4. Clock, public address and IPv6
-    live("  Clock...")
+    live("  Checking the clock...")
     offset = clock_offset() if internet_up else None
     divider()
     row("Clock offset", "no reply" if offset is None else f"{offset:+.2f} s")
-    live("  Public address...")
+    live("  Looking up your public address...")
     address = public_ip() if internet_up else None
     old = previous.get("public_ip")
     result["public_ip"] = address or old
     row("Public address", (address or "no reply") + (f" (last time: {old})" if old and old != address else ""))
+    live("  Trying IPv6...")
     delay = tcp_ms("2606:4700:4700::1111", 443)
     row("IPv6", "no reply" if delay is None else f"{delay:.1f} ms")
 
@@ -2188,6 +2206,8 @@ def main(again=False, arguments=None):
             section(tamper_test)
             run["call"] = section(call_test)
         if online and not args.health:
+            if "health" not in run:
+                live("  Looking up your adapter...")
             adapter = run["health"]["adapter"] if "health" in run else connection_info()["adapter"]
             run["speed"] = speed_test(args, adapter, config)
         elif not online:
