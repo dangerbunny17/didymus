@@ -40,7 +40,7 @@ Pick one with the arrow keys and Enter, or press its key.
 
 | Key | Test | Time | What it does |
 |---|---|---|---|
-| 1 | Full test | 100 s | Runs the network, speed, path, world, tamper and call tests |
+| 1 | Full test | 75 s | Runs the network, speed, path, world, tamper and call tests |
 | 2 | Quick test | 15 s | Network check and one short speed test |
 | 3 | Network check | 5 s | Looks at your adapter, Wi-Fi, DNS, clock and ping |
 | 4 | Speed test | 80 s | Download, upload, and how much they slow everything else down |

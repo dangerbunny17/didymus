@@ -130,4 +130,12 @@ equal("no input and no output: it ends", done.returncode, 0)
 
 # ---- how long the test took
 equal("minutes", [p.minutes(n) for n in (0, 9.9, 71.73, 600)], ["0:00", "0:09", "1:11", "10:00"])
+board = p.Dashboard()
+board.begin = time.monotonic() - 71.5
+for width in (63, 109, 90):
+    top = board.results(11, width)[0]
+    equal(f"clock in the box, {width} wide", (" 1:11 " in top, p.visible(top)), (True, width))
+board.stop_clock()
+board.begin -= 10
+equal("clock: stopped", p.minutes(board.elapsed()), "1:21")
 finish()

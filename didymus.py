@@ -63,22 +63,25 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
 
-VERSION = "5.3.0"            # big change . new feature . fix
+VERSION = "5.3.1"            # big change . new feature . fix
 # What each version changed, newest first. The update screen of older copies shows this.
 CHANGES = {
-    "5.3.0": "The full test shows how long it took, on the last line.",
-    "5.2.0": "Your adapter and router show up right away on Windows, and the network check is faster "
-             "on networks that block pings.",
-    "5.1.0": "The path test (7) shows where each router is, and says if the address itself didn't answer. "
-             "You can paste a full web address.",
-    "5.0.1": "Removed the Vultr server in New Jersey, because it was slow.",
-    "5.0": "Much faster: the network check, path, world and tamper tests now do their work at the same time. "
+    "5.3.1": "The time now counts while the test runs, in the corner of the Average box, so you don't have to wait "
+             "for the end to see it. I also rewrote these notes, because some of them were hard to follow.",
+    "5.3.0": "When a test is done, the last line tells you how long it took.",
+    "5.2.0": "The network check is faster on Windows, because DIDYMUS doesn't need PowerShell to find your adapter "
+             "and router anymore. It also spends less time waiting on networks that block pings.",
+    "5.1.0": "The path test (7) now shows where each router is, and it tells you if the address itself didn't answer. "
+             "You can also paste a full web address instead of just the name.",
+    "5.0.1": "The Vultr server in New Jersey is gone, because it was slow and made good connections look bad.",
+    "5.0": "The full test is a lot faster, because the small tests now run at the same time. "
            "DIDYMUS also looks for a new version every time you open the menu.",
-    "4.9": "The logo is now blue and purple like your speeds, with smoother edges. Box titles are light gray.",
-    "4.8": "Every box now shows what it is waiting for and counts the seconds, so you can see that it is running.",
-    "4.7": "Fixes a gap in the safer updating from 4.6, on Windows.",
-    "4.6": "Messages above the menu no longer disappear in a small window. Updating is safer too.",
-    "4.5": "DIDYMUS can now tell you about a new version and update itself. You can turn that off in Settings.",
+    "4.9": "The logo is now blue and purple to match your speeds, and its edges are smoother.",
+    "4.8": "Every box now tells you what it's waiting for and counts the seconds, so you can see it's still running.",
+    "4.7": "The safety check that came with 4.6 didn't understand some Windows folder names, so this version fixes it.",
+    "4.6": "Messages above the menu don't disappear in a small window anymore. Updating is also safer.",
+    "4.5": "DIDYMUS can now tell you about a new version and update itself. If you don't want that, "
+           "you can turn it off in Settings.",
 }
 
 # ---------------------------------------------------------------- settings
@@ -423,6 +426,7 @@ class Dashboard:
     def __init__(self):
         self.on, self.shown, self.run, self.plan, self.margin = False, False, {}, (), 0
         self.took = ""             # the time of the full test, for the last line
+        self.begin = self.ended = None                 # the clock of the test
         self.panels = {}
         self.speeds = {}           # all speed samples, for the two graphs
         self.expected = {}
@@ -439,6 +443,7 @@ class Dashboard:
         size = shutil.get_terminal_size((80, 20))
         self.on = sys.stdout.isatty() and size.columns >= self.SMALLEST[0] and size.lines >= self.SMALLEST[1]
         self.run, self.panels = run, {}
+        self.begin, self.ended = time.monotonic(), None
         self.speeds, self.expected = {"down": [], "up": []}, {"down": 1, "up": 1}
         self.plan = {title.split()[0].strip(","): title for title in titles}
         if self.on:
@@ -450,6 +455,12 @@ class Dashboard:
             self.start_keys()
             self.watcher = threading.Thread(target=self.watch, args=(size,), daemon=True)
             self.watcher.start()
+
+    def stop_clock(self):
+        self.ended = self.ended or time.monotonic()
+
+    def elapsed(self):
+        return 0 if self.begin is None else (self.ended or time.monotonic()) - self.begin
 
     def start_keys(self):
         """Let single keys arrive without Enter. Ctrl+C still stops the test."""
@@ -465,7 +476,7 @@ class Dashboard:
 
     def watch(self, size):
         """Scroll and resize while a test runs."""
-        changed, drawn = None, 0   # time of the last change of size; seconds in the last drawing
+        changed, drawn = None, (0, 0)   # time of the last change of size; seconds in the last drawing
         while not self.done.is_set():
             pressed = []
             if self.keys:
@@ -479,10 +490,10 @@ class Dashboard:
             if size != before:
                 changed = time.monotonic()
             settled = changed is not None and time.monotonic() - changed > 0.2
-            seconds = int(time.monotonic() - self.since)
+            seconds = int(time.monotonic() - self.since), int(self.elapsed())
             if pressed:
                 self.scroll(pressed)
-            elif size != before or settled or (seconds and seconds != drawn):    # settled: one more time
+            elif size != before or settled or seconds != drawn:    # settled: one more time
                 self.draw()
             drawn = seconds
             if settled:
@@ -550,8 +561,8 @@ class Dashboard:
             self.speeds[key].append(mbps)
 
     @staticmethod
-    def box(title, lines, width, height=0):
-        """A box as a list of lines."""
+    def box(title, lines, width, height=0, corner=""):
+        """A box as a list of lines. The corner is a short text in the top line."""
         inside, body = width - 4, []
         side = paint("\u2502", GRAY)
         for text in lines:
@@ -562,7 +573,9 @@ class Dashboard:
             body += [f"{side} {pad(part, inside)} {side}" for part in parts]
         body += [f"{side} {' ' * inside} {side}"] * (height - 2 - len(body))
         top = paint("\u250c\u2500", GRAY) + " " + paint(title, f"1;{ACCENT}") + " "
-        return ([top + paint("\u2500" * (width - len(title) - 5) + "\u2510", GRAY)] + body
+        dashes = "\u2500" * (width - len(title) - 5 - (len(corner) + 3 if corner else 0))
+        end = f"{paint(dashes, GRAY)} {corner} " + paint("\u2500\u2510", GRAY) if corner else paint(dashes + "\u2510", GRAY)
+        return ([top + end] + body
                 + [paint("\u2514" + "\u2500" * (width - 2) + "\u2518", GRAY)])
 
     def panel(self, name, height=0, width=BOX):
@@ -601,7 +614,7 @@ class Dashboard:
                   "Ping       " + numbers((("average", ping_ms, ""), ("jitter", jitter, ""), ("loss", loss, " %"))),
                   "Delay, ms  " + numbers((("idle", speed.get("idle_ms"), ""), ("down", speed.get("down_ms"), ""),
                                            ("up", speed.get("up_ms"), "")))]
-        return self.box("Average", lines, width, height)
+        return self.box("Average", lines, width, height, minutes(self.elapsed()))
 
     @staticmethod
     def columns():
@@ -669,8 +682,8 @@ class Dashboard:
             shown = lines[self.top:self.top + room]
             if last:
                 width = shutil.get_terminal_size((80, 20)).columns - self.margin - 1
-                text = (f"Lines {self.top + 1}-{self.top + room} of {len(lines)}   "
-                        "Arrows, PgUp, PgDn: scroll   End: current test")
+                text = (f"{minutes(self.elapsed())}  Lines {self.top + 1}-{self.top + room} of {len(lines)}  "
+                        "Arrows, PgUp/PgDn: scroll  End: current test")
                 shown.append(" " * self.margin + paint(text[:width], GRAY))
             sys.stdout.write("\033[H" + "".join(text + "\033[K\n" for text in shown) + "\033[J")
             sys.stdout.flush()
@@ -685,6 +698,7 @@ class Dashboard:
         sys.stdout.flush()
 
     def finish(self):
+        self.stop_clock()
         self.stop_watching()
         if self.on:
             self.on, self.shown = False, True
@@ -2390,7 +2404,7 @@ def main(again=False, arguments=None):
             test()
             return 0
 
-    run, begin = {"time": datetime.now().isoformat(timespec="seconds")}, time.perf_counter()
+    run = {"time": datetime.now().isoformat(timespec="seconds")}
     panels = [] if args.speed else ["Network", "Ping, ms"]
     if not (args.health or args.speed or args.quick or args.url):
         panels += ["Path to 1.1.1.1, ms", "World, ms", "Tamper check", "Call test, ms"]
@@ -2422,7 +2436,8 @@ def main(again=False, arguments=None):
             heading("Speed")
             line("No reply from the internet, so the other tests were skipped.")
         show_average(run)
-        BOARD.took = f"Took {minutes(time.perf_counter() - begin)}"
+        BOARD.stop_clock()
+        BOARD.took = f"Took {minutes(BOARD.elapsed())}"
     finally:
         clear_live()
         BOARD.finish()
