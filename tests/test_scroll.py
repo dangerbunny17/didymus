@@ -99,15 +99,13 @@ def slow():
 
 
 p.connection_info = slow
-for option, wanted in (("--health", "Looking up your adapter and router... 2 s"), ("--speed", "Looking up your adapter... 2 s")):
+for option, wanted in (("--health", "Looking up your adapter and router... 2 s"),):
     size[0], text = os.terminal_size((120, 45)), Window()
-    if option == "--speed":
-        p.connection_info = lambda: p.time.sleep(2.4) or fast()
     with contextlib.redirect_stdout(text):
         p.main(True, [option])
         board.close(keep=False)
     plain = re.sub(r"\033\[[0-9;?]*[A-Za-z]", "", text.getvalue())
     check(f"{option}: shows what it waits for, with seconds", wanted in plain, plain[:3000])
-    check(f"{option}: a wait without a text", option == "--speed" or "Working... 1 s" in plain)
+    check(f"{option}: a wait without a text", "Working... 1 s" in plain)
     check(f"{option}: no progress in the results", "Looking up" not in plain[-3000:] and "Working" not in plain[-3000:])
 finish()

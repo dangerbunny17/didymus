@@ -78,7 +78,7 @@ equal("only newer changes, without control characters", p.changes(new_file), [(N
 for name, text in (("no list", b"x"), ("code in the list", b"CHANGES = {\n'9.9': exit(),\n}")):
     equal(f"changes: {name}", p.changes(text), [])
 
-# ---- the daily question
+# ---- the question when the program opens
 page["body"], asked, reply, real_install = new_file, [], [1], p.install_update
 
 
@@ -95,7 +95,7 @@ def opens(name, expected, **config):
     """Open the program with these settings. Return the settings after."""
     asked.clear()
     p.save_config({"devices": {}, **config})
-    p.daily_update()
+    p.update_on_start()
     equal(name, len(asked), expected)
     return p.load_config()
 
@@ -103,9 +103,11 @@ def opens(name, expected, **config):
 today = time.strftime("%Y-%m-%d")
 after = opens("a new version: one question", 1)
 check("it shows the change", NEXT in asked[0] and "Something" in asked[0], asked)
-equal("not now: ask again tomorrow", (after["update_day"], "skip_version" in after), (today, False))
-opens("already checked today", 0, update_day=today)
-opens("checked on another day", 1, update_day="2020-01-01")
+equal("not now: saved", after.get("update_later"), [NEXT, today])
+opens("not now: quiet today", 0, update_later=[NEXT, today])
+opens("not now: asks the next day", 1, update_later=[NEXT, "2020-01-01"])
+opens("not now, then a newer version: asks", 1, update_later=[p.VERSION, today])
+opens("a check earlier today does not stop it", 1, update_day=today)
 opens("turned off", 0, ask_updates=False)
 reply[0] = 2
 after = opens("skip", 1)
@@ -116,7 +118,7 @@ opens("update: ask, install, restart", 3)
 page["body"] = source
 opens("no new version: silent", 0)
 page["body"] = b"junk"
-equal("a bad answer is not a check", "update_day" in opens("a bad answer: silent", 0), False)
+opens("a bad answer: silent", 0)
 
 # ---- the update itself
 p.install_update = real_install

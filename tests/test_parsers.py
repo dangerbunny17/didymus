@@ -1,9 +1,10 @@
 """Text from system programs, and DNS answers."""
+import os
 import socket
 import struct
 import threading
 
-from common import equal, finish, program as p
+from common import check, equal, finish, program as p
 
 T = "1.1.1.1"
 for name, text, wanted in (
@@ -75,4 +76,10 @@ equal("DNS: text", p.dns_query("x.y", "TXT"), ["13335 | 1.1.1.0/24 | AU"])
 equal("owner: public address", p.owner("1.1.1.1"), "Cloudflare, Inc.")
 equal("owner: private address", p.owner("10.0.0.1"), "private network")
 equal("owner: address inside a provider", p.owner("100.70.1.1"), "ISP internal")
+
+if os.name == "nt":                # the direct ping of Windows, on this computer only
+    found = p.windows_ping("127.0.0.1", 3)
+    equal("windows_ping: three replies", [(status, address) for status, address, _ in found], [(0, "127.0.0.1")] * 3)
+    check("windows_ping: short times", all(0 <= ms < 1000 for _, _, ms in found), found)
+    equal("ping: no loss to this computer", p.ping("127.0.0.1", 2)["loss"], 0.0)
 finish()

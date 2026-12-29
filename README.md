@@ -40,14 +40,14 @@ Pick one with the arrow keys and Enter, or press its key.
 
 | Key | Test | Time | What it does |
 |---|---|---|---|
-| 1 | Full test | 2 min | Runs the network, speed, path, world, tamper and call tests |
-| 2 | Quick test | 25 s | Network check and one short speed test |
-| 3 | Network check | 15 s | Looks at your adapter, Wi-Fi, DNS, clock and ping |
+| 1 | Full test | 100 s | Runs the network, speed, path, world, tamper and call tests |
+| 2 | Quick test | 15 s | Network check and one short speed test |
+| 3 | Network check | 5 s | Looks at your adapter, Wi-Fi, DNS, clock and ping |
 | 4 | Speed test | 80 s | Download, upload, and how much they slow everything else down |
 | 5 | Live ping | no limit | Draws a graph and logs every drop until you stop it |
 | 6 | Throttle hunter | 90 s | Checks if a long download gets slower |
-| 7 | Path | 15 s | Shows every hop to an address and who owns it |
-| 8 | World ping | 10 s | Pings 11 cities |
+| 7 | Path | 5 s | Shows every hop to an address and who owns it |
+| 8 | World ping | 3 s | Pings 11 cities |
 | 9 | Tamper check | 5 s | Checks if something is changing your DNS or web traffic |
 | 0 | Call test | 12 s | Counts lost and late packets, like on a voice call |
 
@@ -127,11 +127,11 @@ If you want your settings to travel with the program, put a file named `didymus_
 
 ## Updates
 
-When you open the menu, DIDYMUS looks at GitHub for a new version, at most once a day. You won't see anything unless there is one. If there is, it shows what changed and lets you update, wait until tomorrow, or skip that version.
+When you open the menu, DIDYMUS looks at GitHub for a new version. You won't see anything unless there is one. If there is, it shows what changed and lets you update, wait until tomorrow, or skip that version.
 
 If you cloned the repo, updating runs `git pull`. If you only downloaded the file, it tries out the new one first and then swaps it in. Your settings and history stay either way.
 
-To stop the daily check, set Settings > Ask about updates to never. You can still check yourself with Settings > Check for updates or `python didymus.py --update`. Running a test from a command never checks.
+To stop that, set Settings > Ask about updates to never. You can still check yourself with Settings > Check for updates or `python didymus.py --update`. Running a test from a command never checks.
 
 ## Commands
 
@@ -162,4 +162,4 @@ The tests do have to talk to other servers, and those can see your public addres
 | Path | Team Cymru, to look up who owns each hop |
 | Tamper check | Mozilla, and three public websites |
 | Call test | Cloudflare, Google |
-| Update check | GitHub, once a day unless you turn it off |
+| Update check | GitHub, when you open the menu, unless you turn it off |

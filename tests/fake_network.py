@@ -65,6 +65,7 @@ def install(seconds_per_transfer=0.0):
         return numbers
 
     p.connection_info = lambda: {"gateway": "10.0.0.1", "adapter": "Wi-Fi", "mbps": 286, "wifi": True}
+    p.router = lambda: "10.0.0.1"
     p.wifi_info = lambda adapter: [("Wi-Fi signal", "86%, -57 dBm"), ("Wi-Fi channel", "149, 5 GHz, 802.11ax")]
     p.ping, p.call_test, p.open_url, p.Transfer.run = ping, call_test, open_url, transfer
     p.socket.getaddrinfo = lookup

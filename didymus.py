@@ -37,6 +37,7 @@ import _thread
 import argparse
 import ast
 import atexit
+import ctypes
 import http.client
 import ipaddress
 import json
@@ -61,9 +62,11 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
 
-VERSION = "4.9"
+VERSION = "5.0"
 # What each version changed, newest first. The update screen of older copies shows this.
 CHANGES = {
+    "5.0": "Much faster: the network check, path, world and tamper tests now do their work at the same time. "
+           "DIDYMUS also looks for a new version every time you open the menu.",
     "4.9": "The logo is now blue and purple like your speeds, with smoother edges. Box titles are light gray.",
     "4.8": "Every box now shows what it is waiting for and counts the seconds, so you can see that it is running.",
     "4.7": "Fixes a gap in the safer updating from 4.6, on Windows.",
@@ -940,9 +943,51 @@ def parse_ping(text):
     return times
 
 
+class PingOptions(ctypes.Structure):
+    _fields_ = [("ttl", ctypes.c_ubyte), ("tos", ctypes.c_ubyte), ("flags", ctypes.c_ubyte), ("size", ctypes.c_ubyte),
+                ("data", ctypes.c_void_p)]
+
+
+def windows_ping(address, count=1, ttl=128):
+    """Send pings, 0.3 s apart. The ping program of Windows waits 1 s between them.
+    Return a list of (status, address that answered, ms). Status 0 is a reply, 11013 is a router on the way."""
+    library = ctypes.WinDLL("iphlpapi")
+    library.IcmpCreateFile.restype = ctypes.c_void_p
+    library.IcmpSendEcho.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_char_p, ctypes.c_uint16,
+                                     ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32]
+    library.IcmpCloseHandle.argtypes = [ctypes.c_void_p]
+    handle = library.IcmpCreateFile()
+    if handle in (None, ctypes.c_void_p(-1).value):
+        raise OSError("ping is not available")
+    target, data = struct.unpack("=I", socket.inet_aton(address))[0], b"didymus " * 4
+    options, reply, found = PingOptions(ttl=ttl), ctypes.create_string_buffer(512), []
+    try:
+        for number in range(count):
+            start = time.perf_counter()
+            answers = library.IcmpSendEcho(handle, target, data, len(data), ctypes.byref(options), reply, len(reply), 1000)
+            took = (time.perf_counter() - start) * 1000
+            if answers:
+                source, status, ms = struct.unpack_from("=4sII", reply)
+                found.append((status, socket.inet_ntoa(source), max(ms, min(took, ms + 1))))   # Windows rounds down
+            if number < count - 1:
+                time.sleep(max(0.0, 0.3 - took / 1000))
+    finally:
+        library.IcmpCloseHandle(handle)
+    return found
+
+
 def ping(host, count=10):
     """Return a dict with loss (%), and min, avg, max and jitter (ms)."""
-    if shutil.which("ping"):
+    times = None
+    if SYSTEM == "Windows":
+        try:
+            address = socket.getaddrinfo(host, None, socket.AF_INET)[0][4][0]
+            times = [ms for status, _, ms in windows_ping(address, count) if status == 0]
+        except (OSError, AttributeError):
+            pass                   # use the ping program
+    if times is not None:
+        pass
+    elif shutil.which("ping"):
         if SYSTEM == "Windows":
             args = ["ping", "-n", str(count), "-w", "1000", host]
         elif SYSTEM == "Darwin":
@@ -970,6 +1015,13 @@ def parse_windows_routes(text):
     """Find the default gateway in 'route print' output (lowest metric)."""
     found = re.findall(r"^\s*0\.0\.0\.0\s+0\.0\.0\.0\s+(\d[\d.]+)\s+\S+\s+(\d+)", text, re.M)
     return min(found, key=lambda item: int(item[1]))[0] if found else None
+
+
+def router():
+    """The router address. On Windows this is much faster than connection_info."""
+    if SYSTEM == "Windows":
+        return parse_windows_routes(command(["route", "print", "-4"]))
+    return connection_info()["gateway"]
 
 
 def connection_info():
@@ -1229,62 +1281,79 @@ def servers_test(config):
 # ---------------------------------------------------------------- health check
 def health_check(config, history):
     heading("Network")
-    live("  Looking up your adapter and router...")
-    link = connection_info()
-    result = {"adapter": link["adapter"], "link_mbps": link["mbps"]}
     previous = next((r["health"] for r in reversed(history) if r.get("health")), {})
+    devices = config["devices"]
 
-    # 1. Link between this computer and the network
-    kind = {True: "Wi-Fi", False: "cable", None: "type unknown"}[link["wifi"]]
-    row("Adapter", f"{link['adapter']}, {kind}" if link["adapter"] else "none found")
-    row("Time", f"{datetime.now():%Y-%m-%d %H:%M:%S}")
-    if link["mbps"]:
-        row("Link speed", f"{link['mbps']} Mbps")
+    def link_facts():
+        found = connection_info()
+        return found, wifi_info(found["adapter"]) if found["wifi"] else []
 
-    if link["wifi"]:
-        live("  Reading the Wi-Fi signal...")
-        for name, text in wifi_info(link["adapter"]):
+    def router_ping():
+        address = router()
+        return address, ping(address) if address else None
+
+    # Everything starts at the same time. The results show in a fixed order.
+    pool = ThreadPoolExecutor(max_workers=40)
+    try:
+        facts, first = pool.submit(link_facts), pool.submit(router_ping)
+        others = [pool.submit(ping, ip) for _, ip in PING_TARGETS]
+        checks = [pool.submit(check_device, target) for target in devices.values()]
+        names = [pool.submit(dns_system, name) for name in DNS_NAMES]
+        servers = [pool.submit(dns_direct, ip, "wikipedia.org") for _, ip in PING_TARGETS]
+        clock, public, ipv6 = (pool.submit(clock_offset), pool.submit(public_ip),
+                               pool.submit(tcp_ms, "2606:4700:4700::1111", 443))
+
+        # 1. Link between this computer and the network
+        live("  Looking up your adapter and router...")
+        link, wifi = facts.result()
+        result = {"adapter": link["adapter"], "link_mbps": link["mbps"]}
+        kind = {True: "Wi-Fi", False: "cable", None: "type unknown"}[link["wifi"]]
+        row("Adapter", f"{link['adapter']}, {kind}" if link["adapter"] else "none found")
+        row("Time", f"{datetime.now():%Y-%m-%d %H:%M:%S}")
+        if link["mbps"]:
+            row("Link speed", f"{link['mbps']} Mbps")
+        for name, text in wifi:
             row(name, text)
 
-    # 2. Ping the router, internet and your devices at the same time
-    live("  Pinging your router and the internet...")
-    targets = ([("Router", link["gateway"])] if link["gateway"] else []) + PING_TARGETS
-    devices = config["devices"]
-    with ThreadPoolExecutor(max_workers=32) as pool:
-        pings = list(pool.map(ping, [ip for _, ip in targets]))
-        device_results = list(pool.map(check_device, devices.values()))
-    internet = pings[-len(PING_TARGETS):]
-    good = [p for p in internet if "avg" in p]
-    internet_up = bool(good) or any(tcp_ms(ip, 443) is not None for _, ip in PING_TARGETS)
-    result["internet"] = internet_up
-    result["loss_pct"] = round(statistics.mean(p["loss"] for p in internet), 1)
-    if good:
-        result["ping_ms"] = round(statistics.mean(p["avg"] for p in good), 1)
-        result["jitter_ms"] = round(statistics.mean(p["jitter"] for p in good), 1)
+        # 2. DNS changes names (github.com) into addresses
+        live("  Asking DNS servers...")
+        lookups = [t for t in (job.result() for job in names) if t is not None]
+        direct = [job.result() for job in servers]
+        divider()
+        count = f"{len(lookups)} of {len(DNS_NAMES)} answered"
+        row("DNS, this computer", (f"{statistics.median(lookups):.0f} ms, " if lookups else "") + count)
+        for (name, ip), delay in zip(PING_TARGETS, direct):
+            row(f"DNS, {name} {ip}", "no reply" if delay is None else f"{delay:.0f} ms")
 
-    # 3. DNS changes names (github.com) into addresses
-    live("  Asking DNS servers...")
-    with ThreadPoolExecutor(max_workers=8) as pool:
-        lookups = [t for t in pool.map(dns_system, DNS_NAMES) if t is not None]
-        direct = list(pool.map(lambda t: dns_direct(t[1], "wikipedia.org"), PING_TARGETS))
-    divider()
-    count = f"{len(lookups)} of {len(DNS_NAMES)} answered"
-    row("DNS, this computer", (f"{statistics.median(lookups):.0f} ms, " if lookups else "") + count)
-    for (name, ip), delay in zip(PING_TARGETS, direct):
-        row(f"DNS, {name} {ip}", "no reply" if delay is None else f"{delay:.0f} ms")
+        # 3. Ping the router, internet and your devices
+        live("  Pinging your router and the internet...")
+        gateway, answer = first.result()
+        if not gateway and link["gateway"]:
+            gateway, answer = link["gateway"], ping(link["gateway"])
+        internet = [job.result() for job in others]
+        device_results = [job.result() for job in checks]
+        targets = ([("Router", gateway)] if gateway else []) + PING_TARGETS
+        pings = ([answer] if gateway else []) + internet
+        good = [p for p in internet if "avg" in p]
+        internet_up = bool(good) or any(tcp_ms(ip, 443) is not None for _, ip in PING_TARGETS)
+        result["internet"] = internet_up
+        result["loss_pct"] = round(statistics.mean(p["loss"] for p in internet), 1)
+        if good:
+            result["ping_ms"] = round(statistics.mean(p["avg"] for p in good), 1)
+            result["jitter_ms"] = round(statistics.mean(p["jitter"] for p in good), 1)
 
-    # 4. Clock, public address and IPv6
-    live("  Checking the clock...")
-    offset = clock_offset() if internet_up else None
+        # 4. Clock, public address and IPv6
+        live("  Checking the clock and your public address...")
+        offset = clock.result() if internet_up else None
+        address = public.result() if internet_up else None
+        delay = ipv6.result()
+    finally:
+        pool.shutdown(wait=False)      # without internet, do not wait for the clock and address
     divider()
     row("Clock offset", "no reply" if offset is None else f"{offset:+.2f} s")
-    live("  Looking up your public address...")
-    address = public_ip() if internet_up else None
     old = previous.get("public_ip")
     result["public_ip"] = address or old
     row("Public address", (address or "no reply") + (f" (last time: {old})" if old and old != address else ""))
-    live("  Trying IPv6...")
-    delay = tcp_ms("2606:4700:4700::1111", 443)
     row("IPv6", "no reply" if delay is None else f"{delay:.1f} ms")
 
     # 5. Ping table
@@ -1294,7 +1363,7 @@ def health_check(config, history):
         row(f"{name} {ip}", ping_text(values), 20)
     for (name, target), text in zip(devices.items(), device_results):
         row(f"{name} {target}", text, 20)
-    ping_verdict(pings[0] if link["gateway"] else None,
+    ping_verdict(answer if gateway else None,
                  {name: p for (name, _), p in zip(PING_TARGETS, internet)})
     return result
 
@@ -1638,6 +1707,15 @@ def parse_hop(text, target):
 
 
 def find_hop(target, stop):
+    if SYSTEM == "Windows":
+        try:
+            for _ in range(2):
+                for status, address, _ in windows_ping(target, ttl=stop):
+                    if status in (0, 11013):
+                        return address
+            return None
+        except (OSError, AttributeError):
+            pass                   # use the ping program
     flags = {"Windows": ["-n", "1", "-w", "1000", "-i"],
              "Darwin": ["-n", "-c", "1", "-W", "1000", "-m"]}.get(
                  SYSTEM, ["-n", "-c", "1", "-W", "1", "-t"])
@@ -1648,26 +1726,41 @@ def find_hop(target, stop):
     return None
 
 
-def path_test(host, stops=24):
-    heading(f"Path to {host}, ms")
+def follow_path(host, stops=24):
+    """Return (problem, routers in order, their delays, their owners)."""
     try:
         target = socket.getaddrinfo(host, None, socket.AF_INET)[0][4][0]
     except OSError:
-        row("Path", "server name not found")
-        return
-    if not shutil.which("ping"):
-        row("Path", "no ping program on this computer")
-        return
-    live("  Following the path...")
-    with ThreadPoolExecutor(max_workers=stops) as pool:
+        return "server name not found", [], {}, {}
+    if SYSTEM != "Windows" and not shutil.which("ping"):
+        return "no ping program on this computer", [], {}, {}
+
+    def shortest(address):
+        """Some routers never answer a ping, so stop after 2."""
+        delays = [ping(address, 2).get("min")]
+        if delays[0] is not None:
+            delays.append(ping(address, 3).get("min", delays[0]))
+        return min(delays) if None not in delays else None
+
+    with ThreadPoolExecutor(max_workers=2 * stops) as pool:
         hops = list(pool.map(lambda stop: find_hop(target, stop), range(1, stops + 1)))
         if target in hops:
             hops = hops[:hops.index(target) + 1]
         while hops and hops[-1] is None:
             hops.pop()
         real = [h for h in dict.fromkeys(hops) if h]
-        times = dict(zip(real, pool.map(lambda h: ping(h, 5), real)))
-        names = dict(zip(real, pool.map(owner, real)))
+        times, names = pool.map(shortest, real), pool.map(owner, real)
+        return "", hops, dict(zip(real, times)), dict(zip(real, names))
+
+
+def path_test(host, job=None):
+    """Job: the same work, already started."""
+    heading(f"Path to {host}, ms")
+    live("  Following the path...")
+    problem, hops, times, names = job.result() if job else follow_path(host)
+    if problem:
+        row("Path", problem)
+        return
     if not hops:
         row("Path", "no router answered")
     silent = 0
@@ -1680,16 +1773,14 @@ def path_test(host, stops=24):
             line(f"{first if silent == 1 else f'{first}-{stop}':<5} no reply")
             silent = 0
             continue
-        delay = times[address].get("min")
+        delay = times[address]
         text = "-" if delay is None else f"{delay:.1f}"
         line(f"{stop:<5} {address:<15} {text:>6}  " + paint(names[address][:20], GRAY))
 
 
 # ---------------------------------------------------------------- world
-def world_test():
-    heading("World, ms")
-    live("  Pinging the world...")
-
+def ping_world():
+    """Return (min, average, loss) for each city."""
     def measure(item):
         _, host, port = item
         if port is None:
@@ -1705,7 +1796,13 @@ def world_test():
         return min(times), statistics.mean(times), 100.0 * (6 - len(times)) / 6
 
     with ThreadPoolExecutor(max_workers=len(WORLD)) as pool:
-        results = list(pool.map(measure, WORLD))
+        return list(pool.map(measure, WORLD))
+
+
+def world_test(job=None):
+    heading("World, ms")
+    live("  Pinging the world...")
+    results = job.result() if job else ping_world()
     top = max([r[1] for r in results if r[1] is not None] + [1.0])
     row("", paint("   min    avg loss%", GRAY), 18)
     for (name, _, _), (low, average, loss) in zip(WORLD, results):
@@ -1726,9 +1823,7 @@ def certificate_issuer(host):
         return text if text == "certificate check failed" else ERROR_MARK + text
 
 
-def tamper_test():
-    heading("Tamper check")
-    live("  Looking for changed traffic...")
+def look_for_tampering():
     invented = ["".join(random.choices("abcdefghijklmnopqrstuvwxyz", k=18)) + ".com" for _ in range(3)]
 
     def system_answers(name):
@@ -1763,19 +1858,24 @@ def tamper_test():
         redirect = pool.submit(dns_query, "wikipedia.org", "A", "192.0.2.1")
         page = pool.submit(web_page)
         issuers = [(host, pool.submit(certificate_issuer, host)) for host in DNS_NAMES]
-        answered = sum(bool(f.result()) for f in fake)
-        row("Fake names answered", f"{answered} of 3 (normal: 0)")
-        checked = [m.result() for m in match]
-        usable = [m for m in checked if m is not None]
-        row("DNS matches encrypted", f"{sum(usable)} of {len(usable)}" if usable else "no reply")
-        row("DNS redirected", "no" if redirect.result() is None else "YES")
-        row("Plain web page", page.result())
-        divider()
-        for host, issuer in issuers:
-            row(f"Cert, {host}", issuer.result())
-        divider()
-        tamper_verdict(answered, checked, redirect.result() is not None, page.result(),
-                       {host: issuer.result() for host, issuer in issuers})
+        return (sum(bool(f.result()) for f in fake), [m.result() for m in match], redirect.result() is not None,
+                page.result(), {host: issuer.result() for host, issuer in issuers})
+
+
+def tamper_test(job=None):
+    heading("Tamper check")
+    live("  Looking for changed traffic...")
+    answered, checked, redirected, page, issuers = job.result() if job else look_for_tampering()
+    row("Fake names answered", f"{answered} of 3 (normal: 0)")
+    usable = [m for m in checked if m is not None]
+    row("DNS matches encrypted", f"{sum(usable)} of {len(usable)}" if usable else "no reply")
+    row("DNS redirected", "YES" if redirected else "no")
+    row("Plain web page", page)
+    divider()
+    for host, issuer in issuers.items():
+        row(f"Cert, {host}", issuer)
+    divider()
+    tamper_verdict(answered, checked, redirected, page, issuers)
 
 
 # ---------------------------------------------------------------- call test
@@ -2203,15 +2303,19 @@ def main(again=False, arguments=None):
             run["health"] = health_check(config, history)
         online = run.get("health", {}).get("internet", True)
         if online and not (args.health or args.speed or args.quick or args.url):
-            section(path_test, "1.1.1.1")
-            run["world"] = section(world_test)
-            section(tamper_test)
+            # These use little data, so they run together. The call and speed tests run alone.
+            with ThreadPoolExecutor(max_workers=3) as pool:
+                path, world, tamper = (pool.submit(follow_path, "1.1.1.1"), pool.submit(ping_world),
+                                       pool.submit(look_for_tampering))
+                section(path_test, "1.1.1.1", path)
+                run["world"] = section(world_test, world)
+                section(tamper_test, tamper)
             run["call"] = section(call_test)
         if online and not args.health:
-            if "health" not in run:
-                live("  Looking up your adapter...")
-            adapter = run["health"]["adapter"] if "health" in run else connection_info()["adapter"]
-            run["speed"] = speed_test(args, adapter, config)
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                link = None if "health" in run else pool.submit(connection_info)
+                run["speed"] = speed_test(args, "", config)
+                run["speed"]["adapter"] = (link.result() if link else run["health"])["adapter"]
         elif not online:
             heading("Speed")
             line("No reply from the internet, so the other tests were skipped.")
@@ -2288,14 +2392,14 @@ def read_key(flush=True, watch=False):
 
 
 MENU = [
-    ("1", "Full test", "2 min", "Network, speed, path, world, tamper and call tests", ["--full"]),
-    ("2", "Quick test", "25 s", "Network check and one short speed test", ["--quick"]),
-    ("3", "Network check", "15 s", "Adapter, Wi-Fi, DNS, clock and ping", ["--health"]),
+    ("1", "Full test", "100 s", "Network, speed, path, world, tamper and call tests", ["--full"]),
+    ("2", "Quick test", "15 s", "Network check and one short speed test", ["--quick"]),
+    ("3", "Network check", "5 s", "Adapter, Wi-Fi, DNS, clock and ping", ["--health"]),
     ("4", "Speed test", "80 s", "Download, upload and delay under load", ["--speed"]),
     ("5", "Live ping", "no limit", "Draws a graph and logs every drop", ["--live"]),
     ("6", "Throttle hunter", "90 s", "Checks if a long download gets slower. Uses lots of data", ["--throttle"]),
-    ("7", "Path", "15 s", "Shows every hop to an address and who owns it", ["--path"]),
-    ("8", "World ping", "10 s", "Delay to 11 cities", ["--world"]),
+    ("7", "Path", "5 s", "Shows every hop to an address and who owns it", ["--path"]),
+    ("8", "World ping", "3 s", "Delay to 11 cities", ["--world"]),
     ("9", "Tamper check", "5 s", "Checks if something is changing your DNS or web traffic", ["--tamper"]),
     ("0", "Call test", "12 s", "Counts lost and late packets, like on a voice call", ["--call"]),
     ("H", "History", "", "Averages of your last 30 tests", ["--history"]),
@@ -2467,6 +2571,10 @@ def restart():
     os._exit(code)
 
 
+def today():
+    return f"{datetime.now():%Y-%m-%d}"
+
+
 def offer_update(version, source, config):
     """Ask what to do with a new version. Return a note for the next menu."""
     size = shutil.get_terminal_size((80, 20))
@@ -2477,6 +2585,7 @@ def offer_update(version, source, config):
     answer = choose("Update DIDYMUS?", [("U", "Update now", "", ""), ("N", "Not now", "", "asks again tomorrow"),
                                         ("S", "Skip this version", "", "stays quiet until the next one")], note=note)
     if answer == 1:
+        config["update_later"] = [version, today()]
         return ""
     if answer == 2:
         config["skip_version"] = version
@@ -2488,14 +2597,14 @@ def offer_update(version, source, config):
     return error
 
 
-def daily_update():
-    """Once a day, look for a new version. Silent unless there is one."""
-    today, found = f"{datetime.now():%Y-%m-%d}", []
+def update_on_start():
+    """Look for a new version. Silent unless there is one."""
+    found = []
     try:
         config = load_config()
     except SystemExit:
         return ""
-    if config.get("ask_updates") is False or config.get("update_day") == today:
+    if config.get("ask_updates") is False:
         return ""
 
     def look():
@@ -2509,13 +2618,13 @@ def daily_update():
     thread.join(2)
     if not found:
         return ""
-    config["update_day"] = today
-    note, (version, source) = "", found[0]
+    version, source = found[0]
+    if (number(version) <= number(VERSION) or version == config.get("skip_version")
+            or config.get("update_later") == [version, today()]):
+        return ""
+    note = offer_update(version, source, config)
     try:
-        save_config(config)            # before the question, because an update does not come back
-        if number(version) > number(VERSION) and version != config.get("skip_version"):
-            note = offer_update(version, source, config)
-            save_config(config)
+        save_config(config)
     except OSError as error:
         note = f"Could not save the settings: {error}"
     return note
@@ -2553,7 +2662,7 @@ def settings():
             ("6", "Seconds per test", "", str(config.get("seconds", SECONDS))),
             ("7", "Connections", "", str(config.get("streams", STREAMS))),
             ("8", "Check for updates", "", f"this is version {VERSION}"),
-            ("9", "Ask about updates", "", "never" if config.get("ask_updates") is False else "once a day"),
+            ("9", "Ask about updates", "", "never" if config.get("ask_updates") is False else "yes"),
             ("X", "Back", "", ""),
         ]
         place = choose("Settings", items, place, note=note)
@@ -2658,7 +2767,7 @@ def start():
     if not arguments and interactive():
         again, step = True, "m"
     code = place = 0
-    note = daily_update() if again else ""
+    note = update_on_start() if again else ""
     while step != "x":
         if step == "m":
             place = choose("Select a test", MENU, place, (4, 10), note)
