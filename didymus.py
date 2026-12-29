@@ -60,7 +60,7 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
 
-VERSION = "4.0"
+VERSION = "4.1"
 
 # ---------------------------------------------------------------- settings
 # Fixed download servers. These are used if the private file contains
@@ -259,11 +259,11 @@ HAND = r'''
 '''.strip("\n").splitlines()
 
 TITLE = r'''
-    ____  __________  ____  _____  _______
-   / __ \/  _/ __ \ \/ /  |/  / / / / ___/
-  / / / // // / / /\  / /|_/ / / / /\__ \
- / /_/ // // /_/ / / / /  / / /_/ /___/ /
-/_____/___/_____/ /_/_/  /_/\____//____/
+██████  ██ ██████  ██    ██ ███    ███ ██    ██ ███████
+██   ██ ██ ██   ██  ██  ██  ████  ████ ██    ██ ██
+██   ██ ██ ██   ██   ████   ██ ████ ██ ██    ██ ███████
+██   ██ ██ ██   ██    ██    ██  ██  ██ ██    ██      ██
+██████  ██ ██████     ██    ██      ██  ██████  ███████
 '''.strip("\n").splitlines()
 
 
