@@ -61,9 +61,10 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
 
-VERSION = "4.6"
+VERSION = "4.7"
 # What each version changed, newest first. The update screen of older copies shows this.
 CHANGES = {
+    "4.7": "Fixes a gap in the safer updating from 4.6, on Windows.",
     "4.6": "Messages above the menu no longer disappear in a small window. Updating is safer too.",
     "4.5": "DIDYMUS can now tell you about a new version and update itself. You can turn that off in Settings.",
 }
@@ -2392,7 +2393,7 @@ def find_git():
     name = "git.exe" if SYSTEM == "Windows" else "git"
     for folder in os.environ.get("PATH", "").split(os.pathsep):
         path = Path(folder.strip('"')) / name
-        if path.is_absolute() and path.parent.resolve() != Path.cwd() and path.is_file():
+        if path.is_absolute() and path.parent.resolve() != Path.cwd().resolve() and path.is_file():
             return str(path)
     raise OSError("git is not installed")
 
