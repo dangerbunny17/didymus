@@ -60,7 +60,7 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
 
-VERSION = "4.3"
+VERSION = "4.4"
 
 # ---------------------------------------------------------------- settings
 # Used if the private file has "servers": "fixed", or if no close server is found.
@@ -726,15 +726,15 @@ def ping_verdict(router, internet):
     """Router: one result or None. Internet: {name: result}."""
     losing = [name for name, result in internet.items() if result["loss"] > 0]
     if all(result["loss"] >= 100 for result in internet.values()):
-        verdict("bad", "No ping reply. If the other tests work, ping is blocked.")
+        verdict("bad", "No ping reply. If the other tests work, this network just blocks ping.")
     elif not losing:
         verdict("good", "No loss.")
     elif len(losing) == 1:
-        verdict("good", f"Only {losing[0]} lost packets. Probably that server.")
+        verdict("good", f"Only {losing[0]} lost packets, so it's probably that server.")
     elif router and 0 < router["loss"] < 100:
-        verdict("bad", "Loss starts before the router.")
+        verdict("bad", "The loss starts between you and the router.")
     else:
-        verdict("bad", "Loss starts after the router.")
+        verdict("bad", "The loss starts after the router.")
 
 
 def load_verdict(result):
@@ -744,17 +744,17 @@ def load_verdict(result):
         return
     rise = max(0.0, max(busy) - result["idle_ms"])
     if rise < 30:
-        verdict("good", f"Delay rises {rise:.0f} ms under load. Low.")
+        verdict("good", f"Delay only rises {rise:.0f} ms under load, which is fine.")
     elif rise < 100:
-        verdict("fair", f"Delay rises {rise:.0f} ms under load. Calls and games may lag.")
+        verdict("fair", f"Delay rises {rise:.0f} ms under load. Calls and games may lag during big downloads.")
     else:
-        verdict("bad", f"Delay rises {rise:.0f} ms under load. Calls and games will lag.")
+        verdict("bad", f"Delay rises {rise:.0f} ms under load. Calls and games will lag during big downloads.")
 
 
 def call_verdict(results):
     """Results: {server: numbers}. The best server counts, because one can be busy."""
     if not results:
-        verdict("bad", "No reply. Calls may be blocked.")
+        verdict("bad", "No reply. This network may be blocking calls.")
         return
 
     def level(r):
@@ -764,7 +764,7 @@ def call_verdict(results):
         return int(missing > 1 or r["jitter_ms"] > 30 or r["avg_ms"] > 300)
 
     verdict(*(("good", "Good for voice and video calls."),
-              ("fair", "Calls work, but may break up."),
+              ("fair", "Calls will work, but the sound may cut out."),
               ("bad", "Bad for calls."))[min(level(r) for r in results.values())])
 
 
@@ -778,14 +778,14 @@ def tamper_verdict(invented, same, redirected, page, issuers):
     """Same: True, False or None for each name. Issuers: {host: issuer or error}."""
     signs, missing = [], page not in ("unchanged", "CHANGED") or None in same
     if redirected:
-        signs.append("DNS to other servers is redirected.")
+        signs.append("This network redirects DNS meant for other servers.")
     if invented:
-        signs.append("DNS answers for names that do not exist.")
+        signs.append("DNS gives answers for names that don't exist.")
     usable = [m for m in same if m is not None]
     if len(usable) > 1 and not any(usable):
-        signs.append("DNS does not match encrypted DNS.")
+        signs.append("Your DNS doesn't match encrypted DNS.")
     if page == "CHANGED":
-        signs.append("A web page was changed, or replaced by a sign-in page.")
+        signs.append("A plain web page came back changed. It could be a sign-in page.")
     strange = []
     for issuer in issuers.values():
         if issuer == "certificate check failed":
@@ -795,14 +795,14 @@ def tamper_verdict(invented, same, redirected, page, issuers):
         elif not any(name in issuer.lower() for name in PUBLIC_ISSUERS):
             strange.append(issuer)
     if strange:
-        signs.append(f"Encrypted traffic may be inspected: {strange[0].rstrip('.')}. "
-                     "Normal with work networks and antivirus.")
+        signs.append(f"Something may be opening your encrypted traffic: {strange[0].rstrip('.')}. "
+                     "Work networks and antivirus often do this.")
     for text in signs:
         verdict("bad", text)
     if not signs:
         text = "No sign of tampering."
         if False in usable:
-            text += " Large sites often have more than one DNS answer."
+            text += " Some DNS answers differ, but big sites do that."
         if missing:
             text += " Some checks got no reply."
         verdict("fair" if missing else "good", text)
@@ -813,10 +813,10 @@ def throttle_verdict(first, last):
     if change > -20:
         verdict("good", "No sign of throttling.")
     elif change > -50:
-        verdict("fair", f"The speed fell {-change:.0f} %. Maybe a busy network. Test again later.")
+        verdict("fair", f"The speed fell {-change:.0f} %. It could just be a busy network, so test again later.")
     else:
-        verdict("bad", f"The speed fell {-change:.0f} % and stayed low. Throttling, or a busy network. "
-                       "Test again later.")
+        verdict("bad", f"The speed fell {-change:.0f} % and stayed low. That looks like throttling, but a "
+                       "busy network can do it too. Test again later.")
 
 
 # ---------------------------------------------------------------- stored data
@@ -2185,7 +2185,7 @@ def main(again=False, arguments=None):
             run["speed"] = speed_test(args, adapter, config)
         elif not online:
             heading("Speed")
-            line("No internet. Other tests skipped.")
+            line("No reply from the internet, so the other tests were skipped.")
         show_average(run)
     finally:
         clear_live()
@@ -2259,18 +2259,18 @@ def read_key(flush=True, watch=False):
 
 
 MENU = [
-    ("1", "Full test", "2 min", "Network, speed, path, world, tamper, call", ["--full"]),
-    ("2", "Quick test", "25 s", "Network check, short speed test", ["--quick"]),
+    ("1", "Full test", "2 min", "Network, speed, path, world, tamper and call tests", ["--full"]),
+    ("2", "Quick test", "25 s", "Network check and one short speed test", ["--quick"]),
     ("3", "Network check", "15 s", "Adapter, Wi-Fi, DNS, clock and ping", ["--health"]),
     ("4", "Speed test", "80 s", "Download, upload and delay under load", ["--speed"]),
-    ("5", "Live ping", "no limit", "Graph, logs each drop", ["--live"]),
-    ("6", "Throttle hunter", "90 s", "Long download. Uses a lot of data", ["--throttle"]),
-    ("7", "Path", "15 s", "Each hop, and who owns it", ["--path"]),
+    ("5", "Live ping", "no limit", "Draws a graph and logs every drop", ["--live"]),
+    ("6", "Throttle hunter", "90 s", "Checks if a long download gets slower. Uses a lot of data", ["--throttle"]),
+    ("7", "Path", "15 s", "Shows every hop to an address and who owns it", ["--path"]),
     ("8", "World ping", "10 s", "Delay to 11 cities", ["--world"]),
-    ("9", "Tamper check", "5 s", "Is your DNS or web traffic changed?", ["--tamper"]),
-    ("0", "Call test", "12 s", "Lost and late packets", ["--call"]),
+    ("9", "Tamper check", "5 s", "Checks if something is changing your DNS or web traffic", ["--tamper"]),
+    ("0", "Call test", "12 s", "Counts lost and late packets, like on a voice call", ["--call"]),
     ("H", "History", "", "Averages of your last 30 tests", ["--history"]),
-    ("S", "Settings", "", "Homelab, devices, servers, test length", ["--settings"]),
+    ("S", "Settings", "", "Your homelab, devices, servers and test length", ["--settings"]),
     ("X", "Close", "", "", None),
 ]
 

@@ -18,11 +18,13 @@ Comprehensive Network Test.
 > This project was vibecoded — built with Claude (Anthropic) as the implementation engine.
 > The product vision, design, and workflow logic are human; the code is AI-assisted.
 
-Internet providers can recognize the popular speed tests and treat them differently. DIDYMUS uses ordinary hosting companies near you instead of Ookla or Netflix.
+## Why
+
+Internet providers know the addresses of the popular speed tests, so they can make those look faster than everything else. DIDYMUS stays away from Ookla and Netflix and downloads from regular hosting companies near you, plus an ordinary public download site. You can add your own server too.
 
 ## Run it
 
-Python 3.8 or later. Windows, Linux and macOS.
+You need Python 3.8 or later, on Windows, Linux or macOS.
 
 ```text
 git clone https://github.com/dangerbunny17/didymus.git
@@ -30,80 +32,89 @@ cd didymus
 python didymus.py
 ```
 
-You only need `didymus.py`. On Linux and macOS, use `python3`.
+The whole program is `didymus.py`, so you can also just download that one file. On Linux and macOS the command is usually `python3`.
 
-## Tests
+## The tests
 
-| Key | Test | Time | What it measures |
+Pick one with the arrow keys and Enter, or press its key.
+
+| Key | Test | Time | What it does |
 |---|---|---|---|
-| 1 | Full test | 2 min | Network, speed, path, world, tamper, call |
-| 2 | Quick test | 25 s | Network check, short speed test |
-| 3 | Network check | 15 s | Adapter, Wi-Fi, DNS, clock, ping |
-| 4 | Speed test | 80 s | Download, upload, delay under load |
-| 5 | Live ping | no limit | Graph, logs each drop |
-| 6 | Throttle hunter | 90 s | Does a long download slow down? |
-| 7 | Path | 15 s | Each hop, and who owns it |
-| 8 | World ping | 10 s | Delay to 11 cities |
-| 9 | Tamper check | 5 s | Is your DNS or web traffic changed? |
-| 0 | Call test | 12 s | Lost and late packets |
+| 1 | Full test | 2 min | Runs the network, speed, path, world, tamper and call tests |
+| 2 | Quick test | 25 s | Network check and one short speed test |
+| 3 | Network check | 15 s | Looks at your adapter, Wi-Fi, DNS, clock and ping |
+| 4 | Speed test | 80 s | Download, upload, and how much they slow everything else down |
+| 5 | Live ping | no limit | Draws a graph and logs every drop until you stop it |
+| 6 | Throttle hunter | 90 s | Checks if a long download gets slower |
+| 7 | Path | 15 s | Shows every hop to an address and who owns it |
+| 8 | World ping | 10 s | Pings 11 cities |
+| 9 | Tamper check | 5 s | Checks if something is changing your DNS or web traffic |
+| 0 | Call test | 12 s | Counts lost and late packets, like on a voice call |
 
-The full test fits on one screen at 166 x 42. In a smaller window, scroll with the arrow keys, PgUp, PgDn or the mouse wheel. End goes back to the current test. Below 65 x 15, the results are a plain list.
+The full test fits on one screen if your window is at least 166 columns by 42 lines. If it's smaller, the view follows the test that's running, and you can scroll with the arrow keys, PgUp, PgDn or the mouse wheel. End takes you back to the current test. A really small window gets a plain list. If you don't want colors, set `NO_COLOR=1`.
 
-For no colors, set `NO_COLOR=1`.
+## What the dots mean
 
-## Verdicts
+Some tests end with a green, orange or red dot. They only look at the run you just did, because a laptop moves between networks and old results would confuse things.
 
 | Test | Green | Orange | Red |
 |---|---|---|---|
-| Ping | No loss, or loss at one server | | Loss at more servers |
-| Delay under load | Under 30 ms more | 30 to 99 ms | 100 ms or more |
+| Ping | No loss, or one server lost some | | More than one server lost some |
+| Delay under load | Rises less than 30 ms | 30 to 99 ms | 100 ms or more |
 | Call test | Up to 1 % lost or late, 30 ms jitter, 300 ms delay | More than that | More than 5 %, 60 ms or 800 ms |
-| Tamper check | No sign | Some checks got no reply | Any sign |
+| Tamper check | Nothing found | Nothing found, but some checks got no reply | Found something, and says what |
 | Throttle hunter | Fell less than 20 % | 20 to 49 % | 50 % or more |
 
-A verdict is a hint, not proof. A busy network can look like throttling.
+Take these as a strong hint. A busy network can look just like throttling, so run it again later before you blame your provider.
 
-## Servers
+## How it picks servers
 
-DIDYMUS uses the two closest of about 100 servers in 61 cities, plus Cloudflare. It keeps them for 30 days, or until you move. If one fails, it uses the next. You can search again or lock them in **Settings**.
+It asks Cloudflare which country you're in, then times the servers in your part of the world and uses the two closest, from different companies if it can. Cloudflare's nearest site is always the third. There are about 100 servers on the list, in 61 cities, and if one is down the next closest takes over.
 
-DataPacket is used only if it is much closer, because it measured slow (24 Mbps on a 300 Mbps connection).
+It remembers the choice for 30 days, and looks again if you move or update. You can make it look again or lock the ones you have in Settings. DataPacket only gets picked if it's a lot closer than the rest, because it was slow when we measured it (24 Mbps on a 300 Mbps connection).
 
-## Homelab
+## Add your homelab
 
-Test against a file on your own server. At home, this measures your local network. Away from home, it measures your home upload. It is not part of the average.
+You can put a big file on your own server and test against that. At home it tells you how fast your local network is, and away from home it tells you your home upload speed. It gets its own line and doesn't count toward the average.
 
-1. Make a 1 GB file in an empty folder:
+First make a 1 GB file, in a folder with nothing else in it, because the whole folder gets shared:
 
-   ```text
-   python -c "import os; f=open('1GB.bin','wb'); [f.write(os.urandom(1000000)) for _ in range(1000)]; f.close()"
-   ```
+```text
+python -c "import os; f=open('1GB.bin','wb'); [f.write(os.urandom(1000000)) for _ in range(1000)]; f.close()"
+```
 
-2. Share the folder in one of these ways:
+Then share the folder. Python is the quickest way, but only use it inside your own network:
 
-   ```text
-   # Python, for your own network only
-   python -m http.server 8080
+```text
+python -m http.server 8080
+```
 
-   # Docker
-   docker run -d --name speedfile --restart unless-stopped -p 8080:80 -v /path/to/folder:/usr/share/nginx/html:ro nginx:alpine
+Docker is better for a NAS or anything that's always on:
 
-   # Caddy, with your own domain
-   speed.example.com {
-       root * /path/to/folder
-       file_server
-   }
-   ```
+```text
+docker run -d --name speedfile --restart unless-stopped -p 8080:80 -v /path/to/folder:/usr/share/nginx/html:ro nginx:alpine
+```
 
-3. Add the address in **Settings > Homelab file**, for example `http://YOUR-SERVER-IP:8080/1GB.bin`.
+With either of those, the address is `http://YOUR-SERVER-IP:8080/1GB.bin`. If you already run Caddy with your own domain, add this and use `https://speed.example.com/1GB.bin`:
 
-Away from home, use a VPN such as Tailscale, or your own domain. On a public domain, anyone with the address can use your upload, so pick a file name that is hard to guess. The file cannot be behind a login.
+```text
+speed.example.com {
+    root * /path/to/folder
+    file_server
+}
+```
+
+Paste the address into Settings > Homelab file, and DIDYMUS checks that it works.
+
+To reach it away from home, a VPN like Tailscale or WireGuard is the safer choice, because nothing is open to the internet. If you use a public domain, anyone with the address can download the file and eat your upload, so give it a name that's hard to guess. It can't be behind a login, because DIDYMUS doesn't send a password.
 
 ## Settings
 
-Your settings and history are in the `.didymus` folder in your home folder.
+Settings is where you add your homelab and any devices you want in the network check, like a NAS. You can also change how long each speed test runs (8 seconds normally) and how many connections it uses (6 normally).
 
-To carry settings with the program, put `didymus_private.json` beside `didymus.py`. Git ignores it. Both lines are optional:
+Everything is saved in the `.didymus` folder in your home folder, away from the code, so it never ends up on GitHub. If you used this when it was called THIRD SEAL, your old settings and history move over the first time you run it.
+
+If you want your settings to travel with the program, put a file named `didymus_private.json` next to `didymus.py`. Git ignores it, and you can leave out either line:
 
 ```json
 {
@@ -112,33 +123,39 @@ To carry settings with the program, put `didymus_private.json` beside `didymus.p
 }
 ```
 
-`"servers": "fixed"` always uses the servers in Ashburn, Virginia.
+`"servers": "fixed"` skips the search and always uses the same servers in Ashburn, Virginia.
+
+## Updates
+
+DIDYMUS never checks for updates by itself. You have to ask, in Settings > Check for updates or with `python didymus.py --update`, and all it does is tell you if there's a newer version. To get it, run `git pull` or download `didymus.py` again. Your settings and history stay.
 
 ## Commands
+
+Every test has a command too, which is handy for scripts. `--no-wait` makes it close when it's done.
 
 ```text
 python didymus.py --full --no-wait
 python didymus.py --path example.com
 python didymus.py --add NAS 192.168.1.50
-python didymus.py --add Plex 192.168.1.60:32400
-python didymus.py --update
 python didymus.py --help
 ```
 
-`--add` adds a device to the network check. `--no-wait` closes the program at the end, for scripts. `--update` only checks. To update, run `git pull` or replace `didymus.py`.
-
 ## Data use
 
-A full test uses about 0.6 GB at 100 Mbps, or 6 GB at 1 Gbps. The throttle hunter uses more than one speed test. Nothing downloaded is written to a drive.
+A speed test moves as much data as your connection can handle, so a faster connection uses more. A full test is about 0.6 GB at 100 Mbps and about 6 GB at 1 Gbps, and the throttle hunter uses more than one speed test. Watch out on a mobile plan. The downloads stay in memory and never get written to your drive.
 
 ## Privacy
 
-No account. Your results stay on your computer. The servers it tests can see your public address, as with any website:
+There's no account, and your results never leave your computer. To remove everything, delete the `.didymus` folder and the program.
 
-- **Speed:** Cloudflare, DataPacket, Vultr, Hetzner, RackNerd, SpeedyPage, Linux download sites
-- **Ping, DNS, time:** Cloudflare, Google, Quad9
-- **World ping:** servers in 11 cities, some at Amazon and Microsoft
-- **Path owners:** Team Cymru
-- **Tamper check:** Mozilla, and three public websites
-- **Call test:** Cloudflare, Google
-- **Updates:** GitHub, only when you ask
+The tests do have to talk to other servers, and those can see your public address, the same as any website you visit:
+
+| Test | Who it contacts |
+|---|---|
+| Speed | Cloudflare, DataPacket, Vultr, Hetzner, RackNerd, SpeedyPage, Linux download sites |
+| Ping, DNS and clock | Cloudflare, Google, Quad9 |
+| World ping | Servers in 11 cities, some at Amazon and Microsoft |
+| Path | Team Cymru, to look up who owns each hop |
+| Tamper check | Mozilla, and three public websites |
+| Call test | Cloudflare, Google |
+| Update check | GitHub, only when you ask |
