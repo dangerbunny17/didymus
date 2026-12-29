@@ -1,5 +1,6 @@
 """The update check. All version numbers come from VERSION in the program."""
 import http.server
+import os
 import re
 import shutil
 import subprocess
@@ -17,6 +18,8 @@ page = {"body": b"", "status": 200}
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         self.send_response(page["status"])
+        if page["status"] == 302:
+            self.send_header("Location", "/other")
         self.end_headers()
         self.wfile.write(page["body"])
 
@@ -143,6 +146,13 @@ if shutil.which("git"):
     (origin / "didymus.py").write_bytes(source)
     git(origin, "add", ".")
     git(origin, "commit", "-m", "old")
+    here, fake = os.getcwd(), folder / ("git.exe" if os.name == "nt" else "git")
+    fake.write_bytes(b"")
+    os.chdir(str(folder))
+    os.environ["PATH"] = os.pathsep.join([".", str(folder), os.environ["PATH"]])
+    check("git in the current folder is not used", Path(p.find_git()).parent.resolve() != folder.resolve(), p.find_git())
+    os.chdir(here)
+    fake.unlink()
     git(folder, "clone", origin.as_posix(), str(clone))
     (origin / "didymus.py").write_bytes(new_file)
     git(origin, "commit", "-am", "new")
@@ -157,6 +167,8 @@ if shutil.which("git"):
 
 page["body"] = b"junk"
 equal("no version in the file", p.check_update(), "Could not check for updates: no version number in the file")
+page["status"] = 302
+check("a redirect is refused", "too many redirects" in p.check_update(), p.check_update())
 page["status"] = 404
 text = p.check_update()
 check("file not found", text.startswith("Could not check for updates: ") and "404" in text, text)

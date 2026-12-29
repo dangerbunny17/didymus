@@ -61,9 +61,10 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
 
-VERSION = "4.5"
+VERSION = "4.6"
 # What each version changed, newest first. The update screen of older copies shows this.
 CHANGES = {
+    "4.6": "Messages above the menu no longer disappear in a small window. Updating is safer too.",
     "4.5": "DIDYMUS can now tell you about a new version and update itself. You can turn that off in Settings.",
 }
 
@@ -1064,9 +1065,9 @@ def clock_offset():
     return None
 
 
-def open_url(url, method="GET", length=None, timeout=8, small_buffer=False):
+def open_url(url, method="GET", length=None, timeout=8, small_buffer=False, tries=4):
     """Open a URL and follow redirects. For POST, stop before the body."""
-    for _ in range(4):
+    for _ in range(tries):
         part = urlsplit(url)
         kind = http.client.HTTPSConnection if part.scheme == "https" else http.client.HTTPConnection
         conn = kind(part.hostname, part.port, timeout=timeout)
@@ -2298,9 +2299,11 @@ def choose(title, items, selected=0, breaks=(), note=""):
             second_screen(True)
             clear_screen()
             banner(short=room < 13)
+            heading(title)             # notes come after it, so that a low window still shows them
             for text in notes:
                 print("  " + text[:width])
-            heading(title)
+            if notes and room >= 4:
+                print()
             if room >= 17:
                 print("  Arrow keys and Enter, or press the key\n")
         else:
@@ -2345,7 +2348,7 @@ def number(version):
 
 def latest(timeout=8):
     """Return (version, program file) from GitHub."""
-    conn, response = open_url(UPDATE_URL, timeout=timeout)
+    conn, response = open_url(UPDATE_URL, timeout=timeout, tries=1)      # no redirect to another site
     try:
         source = response.read(5_000_000)
     finally:
@@ -2384,6 +2387,16 @@ def check_update():
     return f"No update. This is version {VERSION}, and GitHub has {newest}."
 
 
+def find_git():
+    """The installed git, never one in the current folder. Windows looks there first."""
+    name = "git.exe" if SYSTEM == "Windows" else "git"
+    for folder in os.environ.get("PATH", "").split(os.pathsep):
+        path = Path(folder.strip('"')) / name
+        if path.is_absolute() and path.parent.resolve() != Path.cwd() and path.is_file():
+            return str(path)
+    raise OSError("git is not installed")
+
+
 def install_update(version, source):
     """Replace this program. Return an error text, or "" if it worked."""
     here = Path(__file__).resolve()
@@ -2391,7 +2404,7 @@ def install_update(version, source):
     try:
         if (here.parent / ".git").exists():
             def git(*words):
-                return subprocess.run(["git", "-C", str(here.parent), *words], stdin=subprocess.DEVNULL, timeout=60,
+                return subprocess.run([find_git(), "-C", str(here.parent), *words], stdin=subprocess.DEVNULL, timeout=60,
                                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                       env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
             if b"dangerbunny17/" in git("remote", "get-url", "origin").stdout:
