@@ -17,6 +17,7 @@ THIRD SEAL - network test for the terminal.
   python thirdseal.py --tamper       does this network change your traffic?
   python thirdseal.py --call         voice call test: jitter, lost and late packets
   python thirdseal.py --settings     your homelab, devices, servers and test length
+  python thirdseal.py --update       check for a new version
   python thirdseal.py --history      show past results
 
   python thirdseal.py --add NAS 192.168.1.50        also ping this device
@@ -57,7 +58,7 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
 
-VERSION = "3.5"
+VERSION = "3.6"
 
 # ---------------------------------------------------------------- settings
 # Fixed download servers. These are used if the private file contains
@@ -132,6 +133,9 @@ COUNTRIES = {
     "AS": "IN PK BD NP BT LK MV AF KZ KG TJ TM UZ MN CN HK MO TW JP KR KP MM TH LA KH VN MY SG BN ID PH TL IO",
     "OC": "AU NZ PG FJ SB VU NC PF WS AS TO TV KI NR FM MH PW GU MP CK NU TK WF NF CX CC",
 }
+# This company measured 24 Mbps on a 300 Mbps connection, so it must be much
+# closer than the others (in ms) before the program uses it.
+SLOW_COMPANY, SLOW_MS = "DataPacket", 25
 # Ordinary public downloads, not speed test files. Each run tests one at random,
 # so an ISP cannot easily treat it as a speed test. Not part of the average.
 ORDINARY = [
@@ -178,15 +182,64 @@ DROPS_FILE = DATA_DIR / "drops.log"
 # Private settings. Keep this file out of GitHub.
 # Example: {"homelab": "https://...", "servers": "fixed"}
 PRIVATE_FILE = Path(__file__).resolve().parent / "thirdseal_private.json"
+UPDATE_URL = "https://raw.githubusercontent.com/dangerbunny17/thirdseal/main/thirdseal.py"
+HOME_PAGE = "https://github.com/dangerbunny17/thirdseal"
 USER_AGENT = "Mozilla/5.0 (thirdseal; personal speed test)"
 SYSTEM = platform.system()
 
 # ---------------------------------------------------------------- output
 COLOR = sys.stdout.isatty() and "NO_COLOR" not in os.environ
+GOLD, DOWN, UP, GRAY, BOLD = "38;5;179", "38;5;80", "38;5;176", "90", "1"
+VERDICTS = {"good": "38;5;114", "fair": "38;5;215", "bad": "38;5;203"}   # green, orange, red
+ERROR_MARK = "no answer: "
+DIVIDER = "---"                # a line of a box that becomes a divider
 
 
 def paint(text, code):
     return f"\033[{code}m{text}\033[0m" if COLOR else text
+
+
+def visible(text):
+    """The number of columns that a text uses, without the color codes."""
+    return len(re.sub(r"\033\[[0-9;]*m", "", text))
+
+
+def pad(text, width):
+    return text + " " * (width - visible(text))
+
+
+def bar(value, top, width):
+    """A horizontal bar. Its length is exact to 1/8 of a character."""
+    if not sys.stdout.isatty():
+        return ""
+    eighths = max(1, round(min(1.0, value / top) * width * 8)) if top else 0
+    return "\u2588" * (eighths // 8) + (" \u258f\u258e\u258d\u258c\u258b\u258a\u2589"[eighths % 8] if eighths % 8 else "")
+
+
+# Large digits, 3 by 5 dots. Each character on the screen holds 2 dots.
+DOTS = {"0": (7, 5, 5, 5, 7), "1": (2, 6, 2, 2, 7), "2": (7, 1, 7, 4, 7), "3": (7, 1, 7, 1, 7),
+        "4": (5, 5, 7, 1, 1), "5": (7, 4, 7, 1, 7), "6": (7, 4, 7, 5, 7), "7": (7, 1, 1, 1, 1),
+        "8": (7, 5, 7, 5, 7), "9": (7, 5, 7, 1, 7), "-": (0, 0, 7, 0, 0), ".": (0, 0, 0, 0, 1)}
+
+
+def large(text):
+    """Return a number as 3 lines of large digits."""
+    lines = []
+    for top in (0, 2, 4):
+        out = ""
+        for char in text:
+            dots = DOTS[char] + (0,)
+            for bit in ((1,) if char == "." else (4, 2, 1)):
+                out += " \u2580\u2584\u2588"[bool(dots[top] & bit) + 2 * bool(dots[top + 1] & bit)]
+            out += " "
+        lines.append(out)
+    return lines
+
+
+def tint(text):
+    """Color the columns of a graph line, but not its scale."""
+    scale, mark, columns = text.partition("|")
+    return scale + mark + paint(columns, DOWN) if mark else text
 
 
 SCALES = r'''
@@ -217,12 +270,13 @@ VERSE = "I looked, and there before me was a black horse!"
 def framed_banner():
     """The frame, 100 columns wide, as a list of lines."""
     version, width = f"v{VERSION}", 98
-    right = [""] + TITLE + ["", " " + VERSE, ""]
-    body = [f"  {left:<37}{text}" for left, text in zip(SCALES[1:], right)]
+    right = [""] + [paint(text, BOLD) for text in TITLE] + ["", " " + VERSE, ""]
+    body = ["  " + pad(paint(left, GOLD), 37) + text for left, text in zip(SCALES[1:], right)]
     top = "\u2550" * (width - len(version) - 6) + f"[ {version} ]\u2550\u2550"
     end = "\u2550\u2550[ REV 6:5 ]".ljust(width - 10, "\u2550") + "/" * 8 + "\u2550\u2550"
-    return (["\u2554" + top + "\u2557"] + ["\u2551" + t.ljust(width) + "\u2551" for t in body]
-            + ["\u255a" + end + "\u255d"])
+    side = paint("\u2551", GOLD)
+    return ([paint("\u2554" + top + "\u2557", GOLD)] + [side + pad(text, width) + side for text in body]
+            + [paint("\u255a" + end + "\u255d", GOLD)])
 
 
 def banner():
@@ -230,8 +284,8 @@ def banner():
     if size.columns >= 104:
         lines = ["  " + text for text in framed_banner()]
     elif size.columns >= 60:       # scales above the title, if there is space
-        lines = [" " * 11 + text for text in SCALES] if size.lines >= 40 else []
-        lines += ["  " + text for text in TITLE] + ["", "  " + VERSE, f"  REV 6:5   v{VERSION}"]
+        lines = [" " * 11 + paint(text, GOLD) for text in SCALES] if size.lines >= 40 else []
+        lines += ["  " + paint(text, BOLD) for text in TITLE] + ["", "  " + VERSE, f"  REV 6:5   v{VERSION}"]
     else:
         lines = [f"  THIRD SEAL v{VERSION}"]
     print("\n" + "\n".join(text.rstrip() for text in lines) + "\n")
@@ -244,75 +298,120 @@ def clear_screen():
 
 
 class Dashboard:
-    """In a wide window, show all results on one screen, in columns."""
-    # Panels are found by the first word of their title.
-    BESIDE = "Network"             # to the right of the banner
-    COLUMNS = (("Path", "Delay", "Call"), ("Speed", "Ping"), ("World", "Tamper"))
-    BOTTOM = "Average"
+    """In a wide window, show all results on one screen, in boxes on a grid."""
+    # Panels are found by the first word of their title. Panels together in one
+    # group are above each other. The averages are in the box beside the logo.
+    ROWS = ((("Speed",), ("Ping", "Call"), ("Network",)),
+            (("Path",), ("World",), ("Tamper",)))
+    BOX, WIDTH = 54, 164           # one box, and three boxes with spaces between
 
     def __init__(self):
-        self.on = False
+        self.on, self.run, self.plan, self.margin = False, {}, (), 0
         self.panels = {}
+        self.speeds = {}           # all speed samples, for the two graphs
+        self.expected = {}
 
-    def start(self):
+    def start(self, run, titles):
+        """Titles: the panels that this run will fill, in any order."""
         size = shutil.get_terminal_size((80, 20))
-        self.on = sys.stdout.isatty() and size.columns >= 156 and size.lines >= 30
-        self.panels = {}
-        if self.on:                # move the old text up, so that it is not lost
+        self.on = sys.stdout.isatty() and size.columns >= self.WIDTH + 2 and size.lines >= 30
+        self.run, self.panels = run, {}
+        self.speeds, self.expected = {"down": [], "up": []}, {"down": 1, "up": 1}
+        self.plan = {title.split()[0].strip(","): title for title in titles}
+        if self.on:
             clear_screen()
             self.draw()
 
     def add(self, title):
         self.panels[title.replace(",", " ").split()[0]] = [title]
+        self.draw()
 
     def write(self, text):
         self.panels[list(self.panels)[-1]].append(text)
         self.draw()
 
-    @staticmethod
-    def fit(lines, width):
-        """Return (text, bold) pairs. Long lines continue on the next line."""
-        result = []
-        for number, text in enumerate(lines):
-            parts = [text] if len(text) <= width else textwrap.wrap(text, width, subsequent_indent="    ")
-            result += [(part, number == 0) for part in parts]
-        return result
+    def feed(self, key, mbps):
+        """Add one speed sample. The graphs move while a test runs."""
+        if self.on:
+            self.speeds[key].append(mbps)
+            if len(self.speeds[key]) % 2:
+                self.draw()
 
     @staticmethod
-    def cell(item, width):
-        text, bold = item
-        return paint(text.ljust(width), "1") if bold else text.ljust(width)
+    def box(title, lines, width, height=0):
+        """Return a box as a list of lines. Each line is `width` columns wide."""
+        inside, body = width - 4, []
+        side = paint("\u2502", GRAY)
+        for text in lines:
+            if text == DIVIDER:
+                body.append(paint("\u251c" + "\u2500" * (width - 2) + "\u2524", GRAY))
+                continue
+            parts = [text] if visible(text) <= inside else textwrap.wrap(text, inside, subsequent_indent="    ")
+            body += [f"{side} {pad(part, inside)} {side}" for part in parts]
+        body += [f"{side} {' ' * inside} {side}"] * (height - 2 - len(body))
+        top = paint("\u250c\u2500", GRAY) + " " + paint(title, f"1;{GOLD}") + " "
+        return ([top + paint("\u2500" * (width - len(title) - 5) + "\u2510", GRAY)] + body
+                + [paint("\u2514" + "\u2500" * (width - 2) + "\u2518", GRAY)])
+
+    def panel(self, name, height=0):
+        title, *lines = self.panels.get(name, [self.plan[name]])
+        return self.box(title, lines, self.BOX, height)
+
+    def small_graph(self, key, width):
+        """Two lines that show all speed samples, from the first test to the last."""
+        values = self.speeds.get(key) or []
+        step = max(len(values), self.expected.get(key, 1), width) / width
+        groups = [values[int(i * step):int((i + 1) * step)] for i in range(width)]
+        lines = graph([statistics.mean(g) for g in groups if g], 2, "")
+        return [text.partition("|")[2] for text in lines[:2]]
+
+    def results(self, height):
+        def text(value):
+            return "-" if value is None else f"{value:.1f}"
+
+        down, up, ping_ms, jitter, loss = averages(self.run)
+        half = (self.WIDTH - 101 - 4) // 2
+        columns = []
+        for name, key, value, color in (("Download", "down", down, DOWN), ("Upload", "up", up, UP)):
+            columns.append([f"{name}, Mbps"] + [paint(t, color) for t in large(text(value))]
+                           + [paint(t, color) for t in self.small_graph(key, half - 2)])
+        lines = [pad(left, half) + " " + right for left, right in zip(*columns)]
+        speed = self.run.get("speed") or {}
+
+        def numbers(items):
+            return "".join(pad(f"{name} {paint(text(value), BOLD)}{unit}", 15) for name, value, unit in items)
+
+        lines += [DIVIDER,
+                  "Ping       " + numbers((("average", ping_ms, ""), ("jitter", jitter, ""), ("loss", loss, " %"))),
+                  "Delay, ms  " + numbers((("idle", speed.get("idle_ms"), ""), ("down", speed.get("down_ms"), ""),
+                                           ("up", speed.get("up_ms"), "")))]
+        return self.box("Average", lines, self.WIDTH - 101, height)
 
     def compose(self):
-        columns = min(shutil.get_terminal_size((80, 20)).columns - 2, 190)
         frame = framed_banner()
-        beside = self.fit(self.panels.get(self.BESIDE, []), columns - 104)
-        lines = []
-        for i in range(max(len(frame), len(beside))):
-            left = frame[i] if i < len(frame) else ""
-            lines.append(left.ljust(104) + (self.cell(beside[i], 1) if i < len(beside) else ""))
-        lines.append("")
-        width = (columns - 6) // 3
-        stacks = []
-        for names in self.COLUMNS:
-            stack = []
-            for name in names:
-                if name in self.panels:
-                    stack += ([("", False)] if stack else []) + self.fit(self.panels[name], width)
-            stacks.append(stack)
-        for i in range(max(map(len, stacks))):
-            lines.append("   ".join(self.cell(s[i] if i < len(s) else ("", False), width) for s in stacks))
-        if self.BOTTOM in self.panels:
-            lines += [""] + [self.cell(item, 1) for item in self.fit(self.panels[self.BOTTOM], columns)]
-        return [" " + text for text in lines]
+        lines = [f"{left} {right}" for left, right in zip(frame, self.results(len(frame)))]
+        for groups in self.ROWS:
+            groups = [[n for n in names if n in self.plan] for names in groups]
+            groups = [names for names in groups if names]
+            if not groups:
+                continue
+            height = max(sum(len(self.panel(n)) for n in names) for names in groups)
+            columns = []
+            for names in groups:       # the last box in a column fills the space
+                stack = [text for n in names[:-1] for text in self.panel(n)]
+                columns.append(stack + self.panel(names[-1], height - len(stack)))
+            lines += [" ".join(parts) for parts in zip(*columns)]
+        return lines
 
     def draw(self, final=False):
         lines = self.compose()
-        room = shutil.get_terminal_size((80, 20)).lines - 2
+        size = shutil.get_terminal_size((80, 20))
+        self.margin = max(1, (size.columns - self.WIDTH) // 2)
+        room = size.lines - 2
         if not final:
             lines = lines[:room]
         clear = "\033[H\033[J" if len(lines) > room else "\033[H"
-        sys.stdout.write(clear + "".join(text + "\033[K\n" for text in lines) + "\033[J")
+        sys.stdout.write(clear + "".join(" " * self.margin + text + "\033[K\n" for text in lines) + "\033[J")
         sys.stdout.flush()
 
     def finish(self):
@@ -328,13 +427,15 @@ def heading(text):
     if BOARD.on:
         BOARD.add(text)
     else:
-        print("\n" + paint(text, "1"))
+        print("\n" + paint(text, f"1;{GOLD}"))
 
 
 def live(text):
     """Show progress on one line. Does nothing if the output goes to a file."""
     if sys.stdout.isatty():
         width = shutil.get_terminal_size((80, 20)).columns - 1
+        if BOARD.on and text:
+            text = " " * (BOARD.margin - 2) + text
         sys.stdout.write("\r" + text[:width].ljust(width))
         sys.stdout.flush()
 
@@ -343,6 +444,11 @@ def clear_live():
     live("")
     if sys.stdout.isatty():
         sys.stdout.write("\r")
+
+
+def divider():
+    if BOARD.on:
+        BOARD.write(DIVIDER)
 
 
 def line(text):
@@ -355,6 +461,111 @@ def line(text):
 
 def row(name, detail, width=26):
     line(f"{name:<{width}} {detail}")
+
+
+# ---------------------------------------------------------------- verdicts
+# Each verdict uses fixed limits and only this run. Past results are not used,
+# because a laptop moves to different networks.
+def verdict(level, text):
+    for number, part in enumerate(textwrap.wrap(text, 48)):
+        line((paint("\u25cf", VERDICTS[level]) if number == 0 else " ") + " " + part)
+
+
+def ping_verdict(router, internet):
+    """Router: one result or None. Internet: {name: result}."""
+    losing = [name for name, result in internet.items() if result["loss"] > 0]
+    if all(result["loss"] >= 100 for result in internet.values()):
+        verdict("bad", "No ping reply from the internet. If the other tests work, this network blocks ping.")
+    elif not losing:
+        verdict("good", "No loss.")
+    elif len(losing) == 1:
+        verdict("good", f"Only {losing[0]} lost packets, so it is probably that server.")
+    elif router and 0 < router["loss"] < 100:
+        verdict("bad", "Loss starts between this computer and the router.")
+    else:
+        verdict("bad", "Loss starts after the router.")
+
+
+def load_verdict(result):
+    """How much does the delay increase when the connection is busy?"""
+    busy = [result[key] for key in ("down_ms", "up_ms") if key in result]
+    if "idle_ms" not in result or not busy:
+        return
+    rise = max(0.0, max(busy) - result["idle_ms"])
+    if rise < 30:
+        verdict("good", f"Delay rises {rise:.0f} ms under load. This is low.")
+    elif rise < 100:
+        verdict("fair", f"Delay rises {rise:.0f} ms under load. Calls and games can lag during large downloads.")
+    else:
+        verdict("bad", f"Delay rises {rise:.0f} ms under load. Calls and games will lag during large downloads.")
+
+
+def call_verdict(results):
+    """Results: {server: numbers}. Uses the best server, because one server can be busy."""
+    if not results:
+        verdict("bad", "No reply. This network can block voice and video calls.")
+        return
+
+    def level(r):
+        missing = r["loss_pct"] + r["late_pct"]
+        if missing > 5 or r["jitter_ms"] > 60 or r["avg_ms"] > 800:
+            return 2
+        return int(missing > 1 or r["jitter_ms"] > 30 or r["avg_ms"] > 300)
+
+    verdict(*(("good", "Good for voice and video calls."),
+              ("fair", "Calls work, but the sound can break up at times."),
+              ("bad", "Bad for calls."))[min(level(r) for r in results.values())])
+
+
+# Companies that make certificates for public websites.
+PUBLIC_ISSUERS = ("let's encrypt", "digicert", "sectigo", "google trust", "globalsign", "amazon", "ssl.com",
+                  "ssl corp", "godaddy", "entrust", "zerossl", "buypass", "certum", "microsoft", "cloudflare",
+                  "identrust", "internet security research group", "comodo", "usertrust", "actalis", "harica")
+
+
+def tamper_verdict(invented, same, redirected, page, issuers):
+    """Same: True, False or None for each name. Issuers: {host: issuer or error}."""
+    signs, missing = [], page not in ("unchanged", "CHANGED") or None in same
+    if redirected:
+        signs.append("The network catches DNS questions that go to other servers.")
+    if invented:
+        signs.append("DNS gives answers for names that do not exist.")
+    usable = [m for m in same if m is not None]
+    if len(usable) > 1 and not any(usable):
+        signs.append("Your DNS answers do not agree with encrypted DNS.")
+    if page == "CHANGED":
+        signs.append("An unencrypted web page was changed, or a sign-in page took its place.")
+    strange = []
+    for issuer in issuers.values():
+        if issuer == "certificate check failed":
+            strange.append("a certificate that is not trusted")
+        elif issuer.startswith(ERROR_MARK):
+            missing = True
+        elif not any(name in issuer.lower() for name in PUBLIC_ISSUERS):
+            strange.append(issuer)
+    if strange:
+        signs.append(f"Something may open your encrypted traffic: {strange[0].rstrip('.')}. Work networks and "
+                     "antivirus programs do this.")
+    for text in signs:
+        verdict("bad", text)
+    if not signs:
+        text = "No sign of tampering."
+        if False in usable:
+            text += " A different DNS answer is common for large websites."
+        if missing:
+            text += " Some checks got no reply."
+        verdict("fair" if missing else "good", text)
+
+
+def throttle_verdict(first, last):
+    change = (last / first - 1) * 100
+    if change > -20:
+        verdict("good", "No sign of throttling. The speed did not fall.")
+    elif change > -50:
+        verdict("fair", f"The speed fell {-change:.0f} %. A busy network can cause this. Test again later.")
+    else:
+        verdict("bad", f"The speed fell {-change:.0f} % and stayed low. This looks like throttling, but a "
+                       "busy network can do the same. Test again later.")
 
 
 # ---------------------------------------------------------------- stored data
@@ -672,24 +883,25 @@ def find_servers(country):
     near = [s for s in SERVERS if s[1] in NEAR[region].split()] if region else SERVERS
     live(f"  Finding the closest of {len(near)} servers...")
     found = closest(near)
-    if len(near) < len(SERVERS) and (not found or found[0][0] > 100):   # wrong location, or a VPN
+    if len(near) < len(SERVERS) and (not found or min(found)[0] > 100):   # wrong location, or a VPN
         live(f"  Finding the closest of {len(SERVERS)} servers...")
         found = closest(SERVERS)
     if not found:
         return []
     # Take the closest, then the closest of a different company if it is not much farther.
+    found.sort(key=lambda f: f[0] + (SLOW_MS if f[1].endswith(SLOW_COMPANY) else 0))
     first = found.pop(0)
     company = first[1].split(", ")[1]
-    other = [f for f in found if f[1].split(", ")[1] != company and f[0] <= first[0] + 25]
+    other = [f for f in found if f[1].split(", ")[1] not in (company, SLOW_COMPANY) and f[0] <= first[0] + 25]
     second = (other or found or [None])[0]
     rest = [f for f in found if f != second]
     return [first] + ([second] if second else []) + rest[:3]
 
 
 def speed_servers(config, search=False):
-    """Return (main servers, backups, ordinary downloads, delays). Saves the choice."""
+    """Return (main servers, backups, ordinary downloads). Saves the choice."""
     if private_settings().get("servers") == "fixed":
-        return DOWNLOADS, BACKUPS, ORDINARY, []
+        return DOWNLOADS, BACKUPS, ORDINARY
     trace = cloudflare_trace()
     place = f"{trace.get('loc', '?')}/{trace.get('colo', '?')}"
     saved = config.get("servers") or {}
@@ -710,9 +922,9 @@ def speed_servers(config, search=False):
                 pass
     found = saved["found"]
     if not found:
-        return DOWNLOADS, BACKUPS, ORDINARY_WORLD, []
+        return DOWNLOADS, BACKUPS, ORDINARY_WORLD
     pairs = [(name, url) for _, name, url in found]
-    return pairs[:2] + [DOWNLOADS[2]], pairs[2:], ORDINARY_WORLD, [(name, d) for d, name, _ in found[:2]]
+    return pairs[:2] + [DOWNLOADS[2]], pairs[2:], ORDINARY_WORLD
 
 
 def servers_test(config):
@@ -768,6 +980,7 @@ def health_check(config, history):
     with ThreadPoolExecutor(max_workers=8) as pool:
         lookups = [t for t in pool.map(dns_system, DNS_NAMES) if t is not None]
         direct = list(pool.map(lambda t: dns_direct(t[1], "wikipedia.org"), PING_TARGETS))
+    divider()
     count = f"{len(lookups)} of {len(DNS_NAMES)} answered"
     row("DNS, this computer", (f"{statistics.median(lookups):.0f} ms, " if lookups else "") + count)
     for (name, ip), delay in zip(PING_TARGETS, direct):
@@ -776,6 +989,7 @@ def health_check(config, history):
     # 4. Clock, public address and IPv6
     live("  Clock...")
     offset = clock_offset() if internet_up else None
+    divider()
     row("Clock compared with NTP", "no reply" if offset is None else f"{offset:+.2f} s")
     live("  Public address...")
     address = public_ip() if internet_up else None
@@ -787,11 +1001,13 @@ def health_check(config, history):
 
     # 5. Ping table
     heading("Ping, ms")
-    row("", "  min   avg   max   jit loss%", 20)
+    row("", paint("  min   avg   max   jit loss%", GRAY), 20)
     for (name, ip), values in zip(targets, pings):
         row(f"{name} {ip}", ping_text(values), 20)
     for (name, target), text in zip(devices.items(), device_results):
         row(f"{name} {target}", text, 20)
+    ping_verdict(pings[0] if link["gateway"] else None,
+                 {name: p for (name, _), p in zip(PING_TARGETS, internet)})
     return result
 
 
@@ -907,6 +1123,7 @@ class Transfer:
                 old = samples[max(0, len(samples) - 6)]
                 speed = (total - old[1]) * 8 / (now - old[0]) / 1e6
                 done = min(1.0, (now - start) / (WARMUP + seconds))
+                BOARD.feed("up" if self.upload else "down", speed)
                 live(f"  {label:<31} [{'#' * int(done * 20):<20}] {speed:7.0f} Mbps")
                 if done >= 1:
                     break
@@ -947,28 +1164,33 @@ def speed_test(args, adapter, config):
     homelab = config.get("homelab", private_homelab())
     downloads = [(urlsplit(u).hostname or u, u) for u in args.url]
     if not downloads:
-        main_servers, reserve, usual, delays = speed_servers(config)
-        if delays:
-            row("Delay", ", ".join(f"{name.split(', ')[0]} {delay:.0f} ms" for name, delay in delays), 5)
+        main_servers, reserve, usual = speed_servers(config)
         ordinary = [(f"Ordinary, {name}", url) for name, url in random.sample(usual, len(usual))]
         downloads = main_servers + ordinary[:1] + ([("Homelab", homelab)] if homelab else [])
-    row("", "   avg    low   high", 28)
     spare_ordinary = ordinary[1:]
     backups = list(reserve)
     result = {"adapter": adapter, "down": {}, "up": {}}
+    BOARD.run["speed"] = result    # the dashboard shows the average during the test
     idle = [t for t in (tcp_ms(*LATENCY_TARGET) for _ in range(8)) if t is not None]
     loaded, used = {"down": [], "up": []}, 0
 
-    for key, word, servers in (("down", "Down", downloads), ("up", "Up", UPLOADS)):
+    for key, word, servers in (("down", "Download", downloads), ("up", "Upload", UPLOADS)):
         queue = list(servers)
+        BOARD.expected[key] = len(queue) * (WARMUP + seconds) * 5
+        color = DOWN if key == "down" else UP
+        if key == "up":
+            divider()
+        line(paint(f"{word:<25}", color) + (paint("ping    avg   low  high", GRAY) if key == "down" else ""))
         while queue:
             name, url = queue.pop(0)
+            delay = server_delay(url)
+            delay = "-" if delay is None else f"{delay:.0f}"
             transfer = Transfer(url, key == "up", args.streams)
             try:
                 mbps, low, high, moved, delays = transfer.run(seconds, f"{word}: {name}")
             except (OSError, ValueError) as error:
                 used += sum(transfer.counts)
-                row(f"{word}: {name}"[:28], f"no result: {explain(error)}", 28)
+                row(name[:24], f"no result: {explain(error)}", 24)
                 spare = [] if key == "up" or name == "Homelab" else backups
                 if name.startswith("Ordinary"):
                     spare = spare_ordinary
@@ -978,11 +1200,18 @@ def speed_test(args, adapter, config):
             used += moved
             loaded[key].extend(delays)
             result[key][name] = round(mbps, 1)
-            row(f"{word}: {name}"[:28], f"{mbps:6.1f} {low:6.1f} {high:6.1f}", 28)
+            row(name[:24], f"{delay:>4} " + paint(f"{mbps:6.1f}", color) + f" {low:5.0f} {high:5.0f}", 24)
             if args.quick:
                 break              # one server that works is sufficient
 
-    row("Data used", f"{used / 1e9:6.2f} GB", 28)
+    divider()
+    row("Data used", f"{used / 1e9:.2f} GB", 24)
+    if BOARD.on:                   # the delay numbers are in the box beside the logo
+        for key, delays in (("idle_ms", idle), ("down_ms", loaded["down"]), ("up_ms", loaded["up"])):
+            if delays:
+                result[key] = round(statistics.median(delays), 1)
+        load_verdict(result)
+        return result
     heading("Delay to 1.1.1.1, ms (median)")
     for name, key, delays in (("Idle", "idle_ms", idle),
                               ("During download", "down_ms", loaded["down"]),
@@ -990,6 +1219,7 @@ def speed_test(args, adapter, config):
         if delays:
             result[key] = round(statistics.median(delays), 1)
         row(name, f"{result[key]:7.1f}" if delays else "no result")
+    load_verdict(result)
     return result
 
 
@@ -1163,7 +1393,7 @@ def path_test(host, stops=24):
             continue
         delay = times[address].get("min")
         text = "-" if delay is None else f"{delay:.1f}"
-        line(f"{stop:<5} {address:<15} {text:>6}  {names[address][:20]}")
+        line(f"{stop:<5} {address:<15} {text:>6}  " + paint(names[address][:20], GRAY))
 
 
 # ---------------------------------------------------------------- world
@@ -1187,9 +1417,11 @@ def world_test():
 
     with ThreadPoolExecutor(max_workers=len(WORLD)) as pool:
         results = list(pool.map(measure, WORLD))
-    row("", f"{'min':>7} {'avg':>7} {'loss %':>7}")
+    top = max([r[1] for r in results if r[1] is not None] + [1.0])
+    row("", paint("   min    avg loss%", GRAY), 18)
     for (name, _, _), (low, average, loss) in zip(WORLD, results):
-        row(name, "no reply" if low is None else f"{low:7.1f} {average:7.1f} {loss:7.0f}")
+        row(name, "no reply" if low is None else f"{low:6.1f} {average:6.1f} {loss:5.0f}  "
+            + paint(bar(average, top, 10), GOLD), 18)
     return {name: round(r[1], 1) for (name, _, _), r in zip(WORLD, results) if r[1] is not None}
 
 
@@ -1201,7 +1433,8 @@ def certificate_issuer(host):
                 parts = dict(pair for group in sock.getpeercert()["issuer"] for pair in group)
         return parts.get("organizationName") or parts.get("commonName") or "unknown"
     except (OSError, KeyError, ValueError) as error:
-        return explain(error)
+        text = explain(error)
+        return text if text == "certificate check failed" else ERROR_MARK + text
 
 
 def tamper_test():
@@ -1241,14 +1474,19 @@ def tamper_test():
         redirect = pool.submit(dns_query, "wikipedia.org", "A", "192.0.2.1")
         page = pool.submit(web_page)
         issuers = [(host, pool.submit(certificate_issuer, host)) for host in DNS_NAMES]
-        row("Invented names answered", f"{sum(bool(f.result()) for f in fake)} of 3 (normal: 0)")
+        answered = sum(bool(f.result()) for f in fake)
+        row("Invented names answered", f"{answered} of 3 (normal: 0)")
         checked = [m.result() for m in match]
         usable = [m for m in checked if m is not None]
         row("DNS same as encrypted", f"{sum(usable)} of {len(usable)}" if usable else "no reply")
         row("DNS redirected", "no" if redirect.result() is None else "YES")
         row("Unencrypted web page", page.result())
+        divider()
         for host, issuer in issuers:
             row(f"Cert, {host}", issuer.result())
+        divider()
+        tamper_verdict(answered, checked, redirect.result() is not None, page.result(),
+                       {host: issuer.result() for host, issuer in issuers})
 
 
 # ---------------------------------------------------------------- call test
@@ -1298,7 +1536,7 @@ def call_test(seconds=10, rate=50):
                     if index in sent:
                         received.setdefault(index, (time.perf_counter() - sent[index]) * 1000)
     clear_live()
-    row("", f"{'avg':>6} {'max':>6} {'jitter':>6} {'loss%':>6} {'late%':>6}", 14)
+    row("", paint("   avg    max jitter  loss%  late%", GRAY), 14)
     result = {}
     for place, (name, _) in enumerate(servers):
         mine = [i for i in sent if i % len(servers) == place]
@@ -1312,6 +1550,7 @@ def call_test(seconds=10, rate=50):
         row(name, f"{statistics.mean(times):6.1f} {max(times):6.1f} {jitter:6.1f} {loss:6.1f} {late:6.1f}", 14)
         result[name] = {"avg_ms": round(statistics.mean(times), 1), "jitter_ms": round(jitter, 1),
                         "loss_pct": round(loss, 1), "late_pct": round(late, 1)}
+    call_verdict(result)
     return result
 
 
@@ -1372,7 +1611,7 @@ def throttle_test(args, config, seconds):
         step = (end - start) / columns
         for text in graph([speed(start + i * step, start + (i + 1) * step) for i in range(columns)],
                           12, "Mbps"):
-            line(text)
+            line(tint(text))
         line(f"{'':9}0 s" + f"{end - start:.0f} s".rjust(columns - 3))
         line("")
         part = min(10.0, (end - start) / 3)
@@ -1380,6 +1619,8 @@ def throttle_test(args, config, seconds):
         row(f"First {part:.0f} s", f"{first:7.1f} Mbps", 30)
         row(f"Last {part:.0f} s", f"{last:7.1f} Mbps", 30)
         row("Change", f"{(last / first - 1) * 100:+7.1f} %" if first else "-", 30)
+        if first:
+            throttle_verdict(first, last)
     six, second = test(url, SECONDS, f"{args.streams} connections", args.streams)
     one, third = test(url, SECONDS, "1 connection", 1)
     runs = [second, third]
@@ -1510,7 +1751,7 @@ def live_mode(limit=None):
                     text += ["", f"Time {length_text(now - begin)}   Drops {len(drops) + bool(down)}"
                                  + ("   DOWN NOW" if down else "")]
                     erase()
-                    print("\n".join("  " + t[:size.columns - 3] for t in text), flush=True)
+                    print("\n".join("  " + tint(t[:size.columns - 3]) for t in text), flush=True)
                     drawn = len(text)
                 values, routers = values[-86400:], routers[-86400:]
                 time.sleep(max(0.0, 1 - (time.time() - now)))
@@ -1583,6 +1824,7 @@ def main(again=False, arguments=None):
     mode.add_argument("--call", action="store_true", help="voice call test")
     mode.add_argument("--settings", action="store_true", help="change the settings")
     mode.add_argument("--servers", action="store_true", help="find the closest speed test servers again")
+    mode.add_argument("--update", action="store_true", help="check for a new version")
     mode.add_argument("--add", nargs=2, metavar=("NAME", "ADDRESS"), help="add a device to check")
     mode.add_argument("--remove", metavar="NAME", help="remove a device")
     mode.add_argument("--homelab", metavar="URL", help="change the homelab test file, or 'off'")
@@ -1638,6 +1880,9 @@ def main(again=False, arguments=None):
             parser.error("--homelab must be a full http:// or https:// address, or 'off'")
         save_config(config)
         return 0
+    if args.update:
+        print(check_update())
+        return 0
     history = load_history()
     if args.history:
         if again:
@@ -1658,7 +1903,12 @@ def main(again=False, arguments=None):
             return 0
 
     run = {"time": datetime.now().isoformat(timespec="seconds")}
-    BOARD.start()
+    panels = [] if args.speed else ["Network", "Ping, ms"]
+    if not (args.health or args.speed or args.quick or args.url):
+        panels += ["Path to 1.1.1.1, ms", "World, ms", "Tamper check", "Call test, ms"]
+    if not args.health:
+        panels.append("Speed, Mbps")
+    BOARD.start(run, panels)
     if not BOARD.on:
         if again:
             clear_screen()
@@ -1751,19 +2001,26 @@ def interactive():
     return bool("--no-wait" not in sys.argv and sys.stdin and sys.stdin.isatty() and sys.stdout.isatty())
 
 
-def choose(title, items, selected=0):
-    """Show a menu. Items: (key, name, note, text, ...). Return the number selected."""
+def choose(title, items, selected=0, breaks=()):
+    """Show a menu. Items: (key, name, note, text, ...). Return the number selected.
+    Breaks: the numbers of the items that have a divider above them."""
     heading(title)
     print("  Arrow keys and Enter, or press the key\n")
     first = True
     while True:
         width = shutil.get_terminal_size((80, 20)).columns - 3
         if not first:
-            sys.stdout.write(f"\033[{len(items)}A")
+            sys.stdout.write(f"\033[{len(items) + len(breaks)}A")
         for number, (key, name, note, text, *_) in enumerate(items):
             mark = ">" if number == selected else " "
             item = f"{mark} {key}   {name:<17}{note:<10}{text}"[:width].ljust(min(width, 90))
-            print("  " + (paint(item, "7") if number == selected else item))
+            if number in breaks:
+                print("  " + paint("\u2500" * min(width, 90), GRAY))
+            if number == selected:
+                print("  " + paint(item, f"7;{GOLD}"))
+            else:
+                print("  " + item[:2] + paint(item[2:3], f"1;{GOLD}") + item[3:23]
+                      + paint(item[23:33], GRAY) + item[33:])
         sys.stdout.flush()
         pressed = read_key(flush=first)
         first = False
@@ -1786,6 +2043,25 @@ def file_facts(url):
         return f"it works, {int(size) / 1e6:.0f} MB" if size else "it works, size unknown"
     except (OSError, ValueError, http.client.HTTPException) as error:
         return f"it does not work: {explain(error)}"
+
+
+def check_update():
+    """Compare this version with the one on GitHub. Return a short text."""
+    try:
+        conn, response = open_url(UPDATE_URL)
+        try:
+            text = response.read(200000).decode("utf-8", "replace")
+        finally:
+            conn.close()
+    except (OSError, http.client.HTTPException) as error:
+        return f"Could not check for updates: {explain(error)}"
+    match = re.search(r'^VERSION = "([\d.]+)"', text, re.M)
+    if not match:
+        return "Could not check for updates: no version number in the file"
+    newest = match.group(1)
+    if [int(n) for n in newest.split(".") if n] > [int(n) for n in VERSION.split(".")]:
+        return f"Version {newest} is available. This is {VERSION}. Get it at {HOME_PAGE}"
+    return f"No update. This is version {VERSION}, and GitHub has {newest}."
 
 
 def web_address(text):
@@ -1819,6 +2095,7 @@ def settings():
             ("5", "Lock servers", "", "yes" if config.get("lock_servers") else "no"),
             ("6", "Seconds per test", "", str(config.get("seconds", SECONDS))),
             ("7", "Connections", "", str(config.get("streams", STREAMS))),
+            ("8", "Check for updates", "", f"this is version {VERSION}"),
             ("X", "Back", "", ""),
         ]
         clear_screen()
@@ -1861,6 +2138,9 @@ def settings():
             clear_live()
             servers = (config.get("servers") or {}).get("found") or []
             note = "Closest: " + ", ".join(f"{n.split(', ')[0]} {d:.0f} ms" for d, n, _ in servers[:4])
+        elif key == "8":
+            print("\n  Checking...")
+            note = check_update()
         elif key == "5":
             config["lock_servers"] = not config.get("lock_servers")
         elif key == "6":
@@ -1882,7 +2162,7 @@ def next_step():
     """Keep the window open, also after an error. Return r, m or x."""
     if not interactive():
         return "x"
-    print("\n  R = run again    M = menu    X = close", flush=True)
+    print("\n" + " " * max(2, BOARD.margin) + "R = run again    M = menu    X = close", flush=True)
     while True:
         key = read_key()
         if key in ("r", "m", "x"):
@@ -1893,6 +2173,8 @@ def next_step():
 def start():
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(errors="replace")
+    if SYSTEM == "Windows" and sys.stdout.isatty():
+        os.system("")              # turns on colors in the old Windows console
     arguments, again, step = sys.argv[1:], False, "r"
     if not arguments and interactive():
         again, step = True, "m"
@@ -1901,7 +2183,7 @@ def start():
         if step == "m":
             clear_screen()
             banner()
-            place = choose("Select a test", MENU, place)
+            place = choose("Select a test", MENU, place, (4, 10))
             arguments = MENU[place][-1]
             if arguments is None:
                 break
@@ -1926,6 +2208,7 @@ def start():
             traceback.print_exc()
         again = True
         step = next_step()
+        BOARD.margin = 0
     return code
 
 

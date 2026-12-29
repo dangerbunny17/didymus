@@ -1,6 +1,6 @@
 # THIRD SEAL
 
-A full network test for the terminal. One Python file, no packages to install, no ads, no verdicts. It shows numbers.
+A full network test for the terminal. One Python file, no packages to install, no ads.
 
 ```text
         ________  __________  ____     _____ _________    __
@@ -32,7 +32,7 @@ python thirdseal.py
 
 You can also download only `thirdseal.py` and run it. On Linux and macOS, the command can be `python3`.
 
-Use a full-screen window. At 156 columns by 30 lines or larger, the full test is one dashboard. In a smaller window, the results are a list.
+Use a full-screen window. At 166 columns by 42 lines or larger, the full test fits on one screen, in boxes. In a smaller window, the results are a list. Colors separate the numbers (blue = download, purple = upload). The dot beside a verdict is green, orange or red. To turn colors off, set `NO_COLOR=1`.
 
 ## The menu
 
@@ -61,9 +61,25 @@ At the end of a test: **R** = run again, **M** = menu, **X** = close.
 2. It measures the delay to all the servers in your part of the world, at the same time.
 3. It uses the two closest, from different companies if possible, and Cloudflare's closest site.
 
+DataPacket is used only if it is much closer than the others, because it measured slow (24 Mbps on a 300 Mbps connection).
+
 If a server fails, the next closest takes its place. The list has about 100 servers in 61 cities. The choice is saved for 30 days, and it is made again if you move. To do it again now, use **Settings > Speed servers**. To keep the same servers, use **Settings > Lock servers**.
 
 Some places are far from a server on the list, for example Perth, Alaska, Central Asia and parts of Africa.
+
+## Verdicts
+
+Some tests end with a verdict. It uses fixed limits and only the current run. It never uses past results, because a laptop moves to different networks. The speed test gives only numbers.
+
+| Test | Green | Orange | Red |
+|---|---|---|---|
+| Ping | No loss, or loss at one server only | | Loss at more than one server. It says if the loss starts before or after the router |
+| Delay under load | Rises less than 30 ms | 30 to 99 ms | 100 ms or more |
+| Call test | Up to 1 % lost or late, 30 ms jitter, 300 ms delay | More than that | More than 5 %, 60 ms or 800 ms |
+| Tamper check | No sign | No sign, but some checks got no reply | One or more signs, with the reason |
+| Throttle hunter | The speed fell less than 20 % | 20 to 49 % | 50 % or more |
+
+A verdict is a strong hint, not proof. For example, a busy network can look like throttling.
 
 ## Add your homelab
 
@@ -145,6 +161,7 @@ python thirdseal.py --add Plex 192.168.1.60:32400
 | Lock servers | Keeps the same servers, also if you move |
 | Seconds per test | 3 to 60. Normal: 8 |
 | Connections | 1 to 32 at the same time. Normal: 6 |
+| Check for updates | Compares your version with the one on GitHub |
 
 Settings are saved in the `.thirdseal` folder in your home folder. They are not in this folder, so they do not go to GitHub.
 
@@ -171,6 +188,12 @@ python thirdseal.py --path example.com
 python thirdseal.py --help
 ```
 
+## Updates
+
+There is no installer. To update, replace `thirdseal.py`, or run `git pull` in the folder. Your settings and history stay.
+
+To check for a new version, use **Settings > Check for updates**, or `python thirdseal.py --update`. The program does not check by itself, and it does not change its own file.
+
 ## Data use
 
 Test downloads stay in memory and are then discarded. They are not written to a drive.
@@ -189,3 +212,4 @@ The tests must contact other servers, and those servers see your public address,
 - **Path owners:** Team Cymru
 - **Tamper check:** Mozilla, and the certificates of three public websites
 - **Call test:** Cloudflare and Google
+- **Check for updates:** GitHub, only when you ask
