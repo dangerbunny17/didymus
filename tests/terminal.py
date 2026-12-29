@@ -1,4 +1,5 @@
 """A small terminal: normal screen, scroll history, second screen and resize. Linux and macOS only."""
+import codecs
 import fcntl
 import json
 import os
@@ -24,6 +25,7 @@ class Terminal:
         self.history, self.waiting = [], ""
         self.normal, self.second = [[] for _ in range(lines)], [[] for _ in range(lines)]
         self.on_second, self.saved, self.y, self.x = False, (0, 0), 0, 0
+        self.decoder = codecs.getincrementaldecoder("utf-8")("replace")   # a read can end inside a character
         self.wrapped = 0            # characters that did not fit on their line
         self.code = None
         self.process, self.file = pty.fork()
@@ -147,7 +149,7 @@ class Terminal:
                     data = b""
                 if not data:
                     return pattern is None or bool(re.search(pattern, self.text(), re.M))
-                self._feed(data.decode("utf-8", "replace"))
+                self._feed(self.decoder.decode(data))
             elif pattern is None or re.search(pattern, self.text(), re.M):
                 return True
         return False
